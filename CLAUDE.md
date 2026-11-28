@@ -43,7 +43,7 @@ src/lib/text.ts, script.ts       copied from lexpad_extension; keep them identic
 src/lib/compose.ts               the word as saved, and what a capture turns into (tested)
 src/lib/backend.ts               the only bridge to the core: typed `invoke` wrappers
 src-tauri/src/lib.rs             wiring: shortcut, windows, plugins
-src-tauri/src/tray.rs            the menu-bar / tray icon (1x+2x template on macOS, tray.ico frame on Windows), right-click menu
+src-tauri/src/tray.rs            the menu-bar / tray icon (the 18 pt template at 1x+2x on macOS, tray.ico frame on Windows), right-click menu
 src-tauri/src/jump_list.rs       Windows: "Quit Lexpad" in the taskbar button's right-click menu (a Jump List task, `--quit`, both buttons); scripts/jumplist-check.ps1 checks it in CI
 src-tauri/src/everywhere.rs      the tray's "Lexpad on your phone…" / "Lexpad everywhere…" row and menu item: GET /me/surfaces (android/ios everUsed), remembered once true (tested)
 src-tauri/src/panel.rs           the panel window: placing it from the icon's rect on any monitor (tested), showing, hiding
@@ -78,7 +78,15 @@ scripts/icons.py                 every icon, drawn from icons-src/lexpad-icon-v3
                                  2026, as on iPhone and Android (`pnpm icons`; delete the icons/android and icons/ios
                                  that `tauri icon` adds); after `tauri icon` it rewrites icon.ico (BMP layers 16-96 px,
                                  PNG 256, planes 1) and icon.icns (each size drawn on its own, 16/32 px hinted; iconutil).
-                                 The panel's and the card's inline marks are the same v3 mark
+                                 The panel's and the card's inline marks are the same v3 mark. Menu-bar templates for
+                                 16/18/22 pt slots (`tray-template-<n>[@2x].png`, one colour) and tray.ico: no play
+                                 triangle under 22 px (uiux 2026-11-29-desktop-next §3.9); `--tray` redraws only those
+scripts/installer_art.py         the installers' pictures from the same mark (`pnpm installer-art`) into
+                                 src-tauri/installer/: dmg-background.png (660x400 pt drawn at 2x, 144 dpi; the window
+                                 size and icon places are read from tauri.macos.conf.json `bundle.macOS.dmg`),
+                                 nsis-header.bmp 150x57, nsis-sidebar.bmp 164x314, wix-banner.bmp 493x58,
+                                 wix-dialog.bmp 493x312 (24-bit BMP), wired in tauri.conf.json / tauri.macos.conf.json
+src-tauri/src/window_visible.rs  Windows: `lexpad:window-visible {visible}` to Lexpad's window and the Player on minimise and restore (tested)
 scripts/icon-check.ps1           CI: the exe's icon layers, the shortcuts, and what Explorer draws at each size
 docs/windows-manual-test.md      the Windows checklist, since Windows cannot run here
 src-tauri/src/media/             the video player's media engine (see "The video player's engine" below)
@@ -445,6 +453,65 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
   calls, the API proxy and its own window's controls; `main.json` keeps of the engine only what
   the Player page and Settings → Video player read.
 - **Engine requests** go in `NOTES-player-ui.md`, never as edits to `src-tauri/src/media/`.
+
+## Back, visibility, starting the voice and drops (next release, uiux 2026-11-29-desktop-next)
+
+What each webview gives the page by itself, and what the core adds. The page (lexpad_front) owns
+every key and button; the core forwards nothing it does not have to.
+
+- **Back closes the top overlay** (§3.6). Mouse back button, ⌘[ (Mac) and Alt+← (Windows) all
+  reach the DOM; the core sends no event for them.
+  - macOS, WKWebView: the mouse's back and forward buttons arrive as `pointerdown`/`mousedown`/
+    `pointerup`/`mouseup`/`auxclick` with `button` 3 and 4 (middle is 1); ⌘[ arrives as
+    `keydown` `{metaKey, key: "[", code: "BracketLeft"}`; ⌥← as `{altKey, key: "ArrowLeft"}`.
+    No menu item holds ⌘[ (app_menu.rs: the only accelerators are ⌘O, ⌘,, ⌘1, ⌘2, ⇧⌘H and the
+    system's), WKWebView does no back navigation of its own (`allowsBackForwardNavigationGestures`
+    is off), so nothing else happens. Probed headlessly on macOS 26 (29 Nov 2026) with a
+    WKWebView in a window never shown on screen and synthesised NSEvents. Many mouse drivers
+    on the Mac send ⌘[ for the back button instead of button 3; both are covered.
+  - Windows, WebView2 (Chromium): button 3 arrives the same way, and Alt+← as `keydown`. Chromium
+    also navigates back on its own unless the page calls `preventDefault()` on the `mouseup` of
+    button 3 and on the Alt+← `keydown`; the page must do that whenever it handled them (always
+    in the Player). Not checked on a Windows machine yet (docs/windows-manual-test.md 25).
+  - `lexpad:nav-back` (no payload) is the name kept for a core-forwarded back, should a future
+    menu item or webview ever take one of these inputs; this build never sends it.
+- **Is the window on screen** (§3.3, `window_visible.rs`). macOS: `document.visibilityState` is
+  `hidden` when the window is minimised, hidden, on another Space or fully covered (WebKit
+  follows the window's occlusion; probed: a window ordered in off screen reads `hidden`); the
+  core sends nothing. Windows: wry never tells WebView2 the window was minimised, so the core
+  sends `lexpad:window-visible {visible: false}` to that window (Lexpad's or the Player) when it
+  is minimised and `{visible: true}` when it comes back (read on each `Resized` / `Focused`;
+  only changes are sent; a new window starts visible and hears nothing). Covering by another
+  window is not reported on Windows. The page counts only while `visibilityState` is `visible`
+  and the last `lexpad:window-visible` (if any) said `true`; the 2.3.1 start hold's "leaving"
+  should listen to it too, since its `onLeave` reads only `visibilitychange`.
+- **Media may start without a click** in every window (§1.3 Resume opens the episode in Lexpad's
+  window from a click in the Player): wry's default `autoplay: true` sets WKWebView's
+  `mediaTypesRequiringUserActionForPlayback` to none and WebView2's
+  `--autoplay-policy=no-user-gesture-required`. No config is needed and none is set; it holds
+  only while no window passes `additional_browser_args` (they replace wry's arguments, and all
+  of the app's WebView2s share one environment), which
+  `main_window::tests::no_window_replaces_the_webviews_browser_arguments` checks. Safe because
+  the windows show only the app's own bundled pages (`is_app_page`). Probed on macOS 26: `play()`
+  with no gesture resolves in a WKWebView.
+- **Closing Lexpad's window** destroys its page, so a podcast playing there stops with it, held or
+  not (the audio lives in that window). As for the Player, a page that registers
+  `onCloseRequested` now holds the close and ends it with `destroy()` (`core:window:allow-destroy`
+  in main.json) after saving where the episode was and letting the voice fade;
+  `main_window::close_requested` closes the window itself on a second request or
+  `CLOSE_FALLBACK` (2 s) after the first. A page that does not listen closes at once, as before.
+- **A file dropped on Lexpad's window** that is not a video or a subtitle (those still open the
+  Player): Tauri takes every drop, so the page's own `drop` event never carries the file. When
+  exactly one file was dropped, the core keeps its path and sends the page
+  `lexpad:file-dropped {id, name, size}` (never the path); the page asks for the bytes once with
+  `main_take_drop(id)` (binary answer; refused over `DROP_READ_MAX`, a memory guard only: the
+  page applies GET /config `importMaxBytes` to `size` first). For First words' Kindle step
+  (§3.8): `vocab.db` or `My Clippings.txt`. Tauri's `tauri://drag-enter` / `drag-over` /
+  `drag-leave` events tell the page when to show its drop state.
+- **The checkout link** (§4): the page calls `open_in_browser("/pro/checkout?t=<token>")`;
+  `app_path` keeps the query as given (tested with a 66-character URL-safe token). The core has
+  no logger and no crash reporter, and `open_in_browser` writes nothing about the address, so
+  the token is not recorded by the core.
 
 ## The Mac App Store build (2026-11)
 

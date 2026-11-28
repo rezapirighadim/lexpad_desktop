@@ -44,6 +44,8 @@ fn main() {
             "main_signed_in",
             "main_take_pending",
             "main_take_arrival",
+            // One file dropped on Lexpad's window, for the page (main_window.rs).
+            "main_take_drop",
             "open_in_browser",
             "set_open_on_launch",
             "set_open_in_browser",
