@@ -2,7 +2,13 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "macOS": {
-      "entitlements": "Lexpad.entitlements"
+      "entitlements": "Lexpad.entitlements",
+      "dmg": {
+        "background": "installer/dmg-background.png",
+        "windowSize": { "width": 660, "height": 400 },
+        "appPosition": { "x": 180, "y": 180 },
+        "applicationFolderPosition": { "x": 480, "y": 180 }
+      }
     },
     "fileAssociations": [
       {

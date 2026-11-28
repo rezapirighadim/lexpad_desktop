@@ -229,9 +229,14 @@ open src-tauri/target/release/bundle/macos/Lexpad.app
 A development build keeps its session in its own Keychain entry and never adds itself to the
 login items. Icons are drawn by `pnpm icons` from the Lexpad icon (v3, `icons-src/lexpad-icon-v3.svg`,
 the same as the iPhone and Android apps): the app icon and its `.icns` (every size drawn on its own),
-the macOS menu-bar template at 1x and 2x, the Windows `tray.ico` (16, 20, 24, 32 and 48 px) and
-the Store's logos. `python3 scripts/icons.py --preview` also writes
-`docs/screenshots/tray-icons.png` and `docs/screenshots/app-icon-sizes.png`.
+the macOS menu-bar templates for 16, 18 and 22 pt slots at 1x and 2x (the app shows the 18 pt one;
+no play triangle under 22), the Windows `tray.ico` (16, 20, 24, 32 and 48 px, the triangle from 24) and the Store's logos. `python3 scripts/icons.py --preview` also writes
+`docs/screenshots/tray-icons.png` and `docs/screenshots/app-icon-sizes.png`
+(`--tray` redraws only the menu-bar and tray icons). `pnpm installer-art`
+(`scripts/installer_art.py`) draws the installers' pictures into `src-tauri/installer/`: the
+.dmg's window background (2x, 144 dpi; window size and icon places from
+`tauri.macos.conf.json`), the NSIS header and Welcome/Finish picture, and the .msi's banner and
+dialog picture, with `docs/screenshots/installer-art.png`.
 
 Screenshots of the panel (`docs/screenshots/`) are drawn from the built page in Chromium, with a
 sample account that lives only in the script:

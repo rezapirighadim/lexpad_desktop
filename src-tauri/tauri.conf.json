@@ -81,9 +81,13 @@
       "nsis": {
         "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
+        "headerImage": "installer/nsis-header.bmp",
+        "sidebarImage": "installer/nsis-sidebar.bmp",
         "installerHooks": "windows/media-open-with.nsh"
       },
       "wix": {
+        "bannerPath": "installer/wix-banner.bmp",
+        "dialogImagePath": "installer/wix-dialog.bmp",
         "fragmentPaths": ["windows/player-shortcut.wxs"],
         "componentRefs": ["LexpadPlayerShortcut"]
       }
