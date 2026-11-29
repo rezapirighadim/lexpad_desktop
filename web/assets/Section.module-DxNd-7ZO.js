@@ -1,0 +1,1 @@
+var e={head:`-FD98Q`,title:`jJCj8i`,sub:`m2HjSL`,seeAll:`grO5dB pressSmall`,shelf:`Ac9BDB`,artShadow:`H52Bvt`,readAlong:`VGqiK9`};export{e as t};

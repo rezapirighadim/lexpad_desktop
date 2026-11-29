@@ -17,3 +17,6 @@ src-tauri/swift/**/*.xcodeproj/
 # release-mas.sh keeps these while the tauri CLI rewrites the manifest.
 src-tauri/Cargo.toml.mas-keep
 src-tauri/Cargo.lock.mas-keep
+
+# Agent worktrees inside this checkout (git worktree add .wt/<name>); never committed or formatted.
+.wt/

@@ -1,0 +1,1 @@
+import{r as e}from"./rolldown-runtime-hePW80VL.js";import{S as t}from"./react-DN2VYfXu.js";import{Fn as n}from"./session-BH_sIjZt.js";var r=e(t(),1);function i(){let e=n(e=>e.ensure),t=n(e=>e.todayV2);return(0,r.useEffect)(()=>{e()},[e]),t===!0}export{i as t};

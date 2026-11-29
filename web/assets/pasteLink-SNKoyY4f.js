@@ -1,0 +1,1 @@
+var e=`/podcasts/search?link=1`;async function t(e){if(e!==void 0)try{let t=(await e.readText()).trim();return t===``||t.length>2e3?void 0:t}catch{return}}function n(e){let t=e?.pasted;return typeof t==`string`?t:``}export{n,t as r,e as t};
