@@ -90,6 +90,19 @@ function Click([int] $x, [int] $y, [string] $button) {
   [TrayWin]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
 }
 function Escape { [TrayWin]::keybd_event(0x1B, 0, 0, [UIntPtr]::Zero); [TrayWin]::keybd_event(0x1B, 0, 2, [UIntPtr]::Zero) }
+# Lexpad's windows of every class. [NullString]::Value, not $null: PowerShell
+# passes $null to a string parameter as "", which matched no class at all, so
+# a check that looked for the shown panel this way never found it.
+function All-Windows([uint32] $id) { [TrayWin]::Windows($id, [NullString]::Value) }
+# The panel, shown: a small visible window of Lexpad's titled Lexpad.
+function Shown-Panel([uint32] $id) {
+  All-Windows $id | Where-Object {
+    $pr = New-Object TrayWin+RECT
+    [void][TrayWin]::GetWindowRect($_, [ref]$pr)
+    [TrayWin]::IsWindowVisible($_) -and [TrayWin]::ClassOf($_) -ne 'tray_icon_app' -and [TrayWin]::TitleOf($_) -eq 'Lexpad' -and
+      ($pr.Right - $pr.Left) -gt 0 -and ($pr.Right - $pr.Left) -lt 600
+  } | Select-Object -First 1
+}
 
 function Start-Lexpad {
   Get-Process lexpad-desktop -ErrorAction SilentlyContinue | Stop-Process -Force
@@ -106,7 +119,7 @@ function Start-Lexpad {
   Write-Host "TRAY pid $($p.Id): $($trays.Count) tray window(s) after $([int]($i / 2)) s"
   Start-Sleep -Seconds 4
   # Whatever window the launch opened is put away, so the clicks go to the tray.
-  foreach ($h in [TrayWin]::Windows([uint32]$p.Id, $null)) {
+  foreach ($h in (All-Windows ([uint32]$p.Id))) {
     if ([TrayWin]::IsWindowVisible($h) -and [TrayWin]::ClassOf($h) -ne 'tray_icon_app') {
       Write-Host "TRAY launch window '$([TrayWin]::TitleOf($h))' ($([TrayWin]::ClassOf($h)))"
     }
@@ -312,12 +325,7 @@ if (-not $r) {
   # The panel, shown: a small visible window of Lexpad's. From the overflow
   # on the Windows 10 taskbar the shell may hand the focus back to the window
   # that had it as the overflow closes, so being in front is not required.
-  $panel = [TrayWin]::Windows([uint32]$run.Process.Id, $null) | Where-Object {
-    $pr = New-Object TrayWin+RECT
-    [void][TrayWin]::GetWindowRect($_, [ref]$pr)
-    [TrayWin]::IsWindowVisible($_) -and [TrayWin]::ClassOf($_) -ne 'tray_icon_app' -and [TrayWin]::TitleOf($_) -eq 'Lexpad' -and
-      ($pr.Right - $pr.Left) -gt 0 -and ($pr.Right - $pr.Left) -lt 600
-  } | Select-Object -First 1
+  $panel = Shown-Panel ([uint32]$run.Process.Id)
   if ([TrayWin]::PidOf($front) -eq [uint32]$run.Process.Id -and $w -lt 600) {
     Write-Host 'TRAY left-click opened the panel'
   } elseif ($panel) {
@@ -329,12 +337,7 @@ if (-not $r) {
   # closing) blurs a moment after it opened must not hide itself then
   # (panel::on_blur; 2 failed runs of 6 on Windows 10, 29 Nov 2026).
   Start-Sleep -Seconds 1
-  $still = [TrayWin]::Windows([uint32]$run.Process.Id, $null) | Where-Object {
-    $pr = New-Object TrayWin+RECT
-    [void][TrayWin]::GetWindowRect($_, [ref]$pr)
-    [TrayWin]::IsWindowVisible($_) -and [TrayWin]::ClassOf($_) -ne 'tray_icon_app' -and [TrayWin]::TitleOf($_) -eq 'Lexpad' -and
-      ($pr.Right - $pr.Left) -gt 0 -and ($pr.Right - $pr.Left) -lt 600
-  } | Select-Object -First 1
+  $still = Shown-Panel ([uint32]$run.Process.Id)
   if ($still) { Write-Host 'TRAY the panel is still open 3 s after the click' }
   else { Shot '3-panel-gone'; Fail 'the panel did not stay open after the click' }
 }
