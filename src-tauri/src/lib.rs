@@ -61,6 +61,7 @@ mod state;
 mod store;
 mod tray;
 mod video_hint;
+mod window_visible;
 mod word_queue;
 
 use std::sync::{Arc, Mutex};
@@ -457,6 +458,72 @@ fn pending_store(smoke: bool) -> Box<dyn auth::PendingStore> {
     Box::new(store::PendingKeyring::new(config::API_ORIGIN))
 }
 
+/// What the core does with a window's events (besides `window_visible`).
+fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
+    match (window.label(), event) {
+        // A click anywhere else puts the popup away, like a menu.
+        (popup::LABEL, WindowEvent::Focused(false)) => {
+            let _ = window.hide();
+        }
+        // The panel too; the app clicked into already has the keyboard. Not
+        // the shell's hand-back right after it opened (`panel::on_blur`).
+        (panel::LABEL, WindowEvent::Focused(false)) => {
+            panel::blurred(window.app_handle());
+        }
+        (SETTINGS, WindowEvent::CloseRequested { api, .. }) => {
+            api.prevent_close();
+            let _ = window.hide();
+            refresh_dock(window.app_handle(), false);
+            after_window_closed(window.app_handle());
+        }
+        // Lexpad's window is let go when closed; where it was is kept.
+        // A page that listens for the close (Podcasts saving where the episode was) finishes
+        // it; if it never does, the core closes it, as for the Player (main_window.rs).
+        (main_window::LABEL, WindowEvent::CloseRequested { .. }) => {
+            main_window::remember(window.app_handle());
+            main_window::close_requested(window.app_handle());
+        }
+        (main_window::LABEL, WindowEvent::Destroyed) => {
+            main_window::destroyed();
+            window_visible::destroyed(main_window::LABEL);
+            refresh_dock(window.app_handle(), false);
+            after_window_closed(window.app_handle());
+        }
+        // Which window was last in front: where "Open Lexpad" goes back to.
+        (label, WindowEvent::Focused(true)) => app_menu::note_focus(window.app_handle(), label),
+        // The Player is let go when closed too; where it was is kept.
+        // The page finishes closing it (and destroys it); if it never
+        // does, the core closes it after a moment or on a second request.
+        (player_window::LABEL, WindowEvent::CloseRequested { .. }) => {
+            player_window::remember(window.app_handle());
+            player_window::close_requested(window.app_handle());
+        }
+        (player_window::LABEL, WindowEvent::Destroyed) => {
+            player_window::destroyed();
+            window_visible::destroyed(player_window::LABEL);
+            app_menu::player_closed(window.app_handle());
+            refresh_dock(window.app_handle(), false);
+            after_window_closed(window.app_handle());
+        }
+        // A video dropped anywhere on Lexpad's window opens the Player
+        // with it; nothing plays in the learning window (spec §24.3).
+        // Any other one file goes to the page (a Kindle's vocab.db on First
+        // words, uiux 2026-11-29-desktop-next §3.8): `lexpad:file-dropped`.
+        (main_window::LABEL, WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })) => {
+            if !open_media(window.app_handle(), paths, player_window::Door::Drop) {
+                main_window::dropped(window.app_handle(), paths);
+            }
+        }
+        // Videos and subtitles dropped on a player window.
+        (label, WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }))
+            if media::protocol::PLAYER_WINDOWS.contains(&label) =>
+        {
+            media::deliver(window.app_handle(), label, paths);
+        }
+        _ => {}
+    }
+}
+
 pub fn run() {
     #[cfg(feature = "smoke-test")]
     let smoke = smoke::requested();
@@ -731,56 +798,14 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| match (window.label(), event) {
-            // A click anywhere else puts the popup away, like a menu.
-            (popup::LABEL, WindowEvent::Focused(false)) => {
-                let _ = window.hide();
+        .on_window_event(|window, event| {
+            // Windows: a minimised Lexpad window or Player still reads "visible" in its page;
+            // tell it (window_visible.rs). macOS's WKWebView says so by itself.
+            #[cfg(windows)]
+            if matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
+                window_visible::check(window);
             }
-            // The panel too; the app clicked into already has the keyboard.
-            (panel::LABEL, WindowEvent::Focused(false)) => {
-                panel::hide(window.app_handle(), false);
-            }
-            (SETTINGS, WindowEvent::CloseRequested { api, .. }) => {
-                api.prevent_close();
-                let _ = window.hide();
-                refresh_dock(window.app_handle(), false);
-                after_window_closed(window.app_handle());
-            }
-            // Lexpad's window is let go when closed; where it was is kept.
-            (main_window::LABEL, WindowEvent::CloseRequested { .. }) => {
-                main_window::remember(window.app_handle());
-            }
-            (main_window::LABEL, WindowEvent::Destroyed) => {
-                refresh_dock(window.app_handle(), false);
-                after_window_closed(window.app_handle());
-            }
-            // Which window was last in front: where "Open Lexpad" goes back to.
-            (label, WindowEvent::Focused(true)) => app_menu::note_focus(window.app_handle(), label),
-            // The Player is let go when closed too; where it was is kept.
-            // The page finishes closing it (and destroys it); if it never
-            // does, the core closes it after a moment or on a second request.
-            (player_window::LABEL, WindowEvent::CloseRequested { .. }) => {
-                player_window::remember(window.app_handle());
-                player_window::close_requested(window.app_handle());
-            }
-            (player_window::LABEL, WindowEvent::Destroyed) => {
-                player_window::destroyed();
-                app_menu::player_closed(window.app_handle());
-                refresh_dock(window.app_handle(), false);
-                after_window_closed(window.app_handle());
-            }
-            // A video dropped anywhere on Lexpad's window opens the Player
-            // with it; nothing plays in the learning window (spec §24.3).
-            (main_window::LABEL, WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })) => {
-                open_media(window.app_handle(), paths, player_window::Door::Drop);
-            }
-            // Videos and subtitles dropped on a player window.
-            (label, WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }))
-                if media::protocol::PLAYER_WINDOWS.contains(&label) =>
-            {
-                media::deliver(window.app_handle(), label, paths);
-            }
-            _ => {}
+            on_window_event(window, event);
         })
         .invoke_handler(tauri::generate_handler![
             appstore::store_can_make_payments,
@@ -826,6 +851,7 @@ pub fn run() {
             commands::main_signed_in,
             commands::main_take_pending,
             commands::main_take_arrival,
+            commands::main_take_drop,
             commands::open_in_browser,
             commands::set_open_on_launch,
             commands::set_open_in_browser,

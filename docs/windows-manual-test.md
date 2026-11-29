@@ -123,4 +123,24 @@ Use the installer from the latest `build` run on GitHub (Actions → build → a
       with the same items as on the Mac; two subtitles sit where they do on the Mac at 100, 125
       and 150% scaling.
 
+25. **Next desktop release (uiux 2026-11-29-desktop-next): what this Mac could not check.**
+    - Installer pictures: the setup's Welcome and Finish pages show the green Lexpad picture on
+      the left (`nsis-sidebar.bmp`), every other page the Lexpad mark at the header's left
+      (`nsis-header.bmp`); the .msi shows the banner with the mark at the right end and the
+      green picture on its first and last page. Nothing stretched or blurred at 100 and 150%.
+    - Tray: at 100% and 125% scaling (16 and 20 px) the mark has no play triangle; from 150%
+      it has one.
+    - Back: in Lexpad's window with a sheet open, the mouse's back button and Alt+← close the
+      sheet only (the page under it stays); with nothing open, they go back a page. In the
+      Player they never leave the Player.
+    - Window visible: play an episode with live text, minimise Lexpad's window for a minute
+      and restore it: the live text minutes did not move while it was minimised (the page
+      hears `lexpad:window-visible`). Note whether a window covered by another one counts
+      (the core does not report covering on Windows).
+    - Voice in the other window: on the Player's Home, Resume an episode: Lexpad's window
+      opens and the voice starts there with no click in that window.
+    - Kindle: drop a `vocab.db` on Lexpad's window on First words' Kindle step: the words
+      arrive; a video dropped there still opens the Player.
+    - See Pro → Continue in your browser opens lexpad.app's checkout in the default browser.
+
 Report anything that differs, with a screenshot, in the to-do list.

@@ -14,13 +14,18 @@ smallest sizes get slightly heavier strokes (STROKE_BOOST) so the lines stay lin
   src-tauri/icons/icon.icns           macOS (Dock, Finder, the App Store): every size drawn
                                       on its own, with the grid's soft shadow, packed by
                                       iconutil (`--icns`, after `tauri icon`)
-  src-tauri/icons/tray-template.png   macOS menu bar, 1x (16 x 18 px for a 16 x 18 pt slot)
-  src-tauri/icons/tray-template@2x.png  the same at 2x (32 x 36 px)
-                                      Template images: black on transparent, so macOS
-                                      tints them for light and dark menu bars.
+  src-tauri/icons/tray-template-<n>.png, -<n>@2x.png
+                                      macOS menu bar, for slots <n> = 16, 18 and 22 pt tall
+                                      (TEMPLATES), 1x and 2x. Template images: black on
+                                      transparent, so macOS tints them for light and dark
+                                      menu bars. One colour; under 22 pt the play triangle is
+                                      left out (it only smudged the notebook, uiux
+                                      2026-11-29-desktop-next §3.9). The app shows the 18 pt
+                                      one (tray.rs); 16 and 22 are the checked neighbours.
   src-tauri/icons/tray.ico            Windows tray: the coloured mark at 16, 20, 24, 32
-                                      and 48 px (100% to 300% scaling); the app picks the
-                                      frame for the system's small-icon size.
+                                      and 48 px (100% to 300% scaling), the play triangle
+                                      only from 22 px; the app picks the frame for the
+                                      system's small-icon size.
 
  src-tauri/icons/icon.ico            the exe's icon, written here after `tauri icon` (which
                                       writes every layer as PNG with zero planes): 32-bit
@@ -34,11 +39,13 @@ smallest sizes get slightly heavier strokes (STROKE_BOOST) so the lines stay lin
 
 Run: pnpm icons   (python3 scripts/icons.py && tauri icon icons-src/app-1024.png
                    && python3 scripts/icons.py --app-ico --icns)
+     python3 scripts/icons.py --tray   only the menu-bar templates and tray.ico
      python3 scripts/icons.py --preview   also writes docs/screenshots/tray-icons.png:
-     the template on a light and a dark menu bar at 1x and 2x, and every tray.ico frame,
+     each template on a light and a dark menu bar at 1x and 2x, and every tray.ico frame,
      and docs/screenshots/app-icon-sizes.png: the macOS icon at 16, 32, 128, 512 and 1024.
 """
 import io
+import math
 import os
 import re
 import shutil
@@ -55,11 +62,15 @@ ROOT = Path(__file__).resolve().parent.parent
 MARK = Path(os.environ.get('LEXPAD_MARK', ROOT / 'icons-src' / 'lexpad-icon-v3.svg'))
 SS = 8  # supersampling factor
 
-# The menu-bar slot. tray-icon draws the status item's image 18 pt tall; the
-# glyph sits inside it with the same air system icons have (about 1.5 pt
-# above and below), and the slot is only as wide as the glyph needs.
-TEMPLATE_W, TEMPLATE_H = 16, 18
-GLYPH_H = 15.0  # points
+# The menu-bar slots, by height in points. The glyph sits inside each with
+# the air system icons have (TEMPLATE_AIR, 1.5 pt above and below), and the
+# slot is only as wide as the glyph needs (plus 1 pt, rounded up to even, so
+# the glyph centres on whole pixels at 1x). tray.rs shows the 18 pt one.
+TEMPLATES = (16, 18, 22)
+TEMPLATE_AIR = 1.5  # points, above and below the glyph
+# Below this size (in points or pixels) the play triangle is left out of the
+# small marks: inside a notebook 10 px wide it is one grey smudge (spec §3.9).
+PLAY_FROM = 22
 
 # Strokes a little heavier where the mark is tiny: at 15 pt the icon's own
 # strokes are 1.2 pt, lighter than the system's menu-bar glyphs; the Android
@@ -127,11 +138,12 @@ def load_mark(path: Path) -> dict:
 
 
 def mark_mask(mark: dict, size: tuple[int, int], scale: float, ox: float, oy: float, boost: float = 1.0,
-              spine: bool = True) -> Image.Image:
+              spine: bool = True, play: bool = True) -> Image.Image:
     """The mark as an alpha mask of `size` (already supersampled): grid units times `scale` plus (ox, oy).
 
     `boost` multiplies every stroke width around the same centre lines; without
-    `spine` the notebook has no spine (16 px, where it only fills the notebook in).
+    `spine` the notebook has no spine (16 px, where it only fills the notebook in);
+    without `play`, no play triangle (the small menu-bar and tray marks, PLAY_FROM).
     """
     def P(x: float, y: float) -> tuple[float, float]:
         return (ox + x * scale, oy + y * scale)
@@ -172,16 +184,17 @@ def mark_mask(mark: dict, size: tuple[int, int], scale: float, ox: float, oy: fl
         d.rectangle([sx - sw * k, sy0, sx + sw * k, sy1], fill=255)
         parts.append(m)
     # The play triangle: filled, with a round-joined stroke round it.
-    pl = mark['play']
-    pw = pl['w'] * boost / 2
-    m, d = layer()
-    pts = [P(*q) for q in pl['points']]
-    d.polygon(pts, fill=255)
-    for i, (qx, qy) in enumerate(pts):
-        nx, ny = pts[(i + 1) % 3]
-        d.line([(qx, qy), (nx, ny)], fill=255, width=max(1, round(2 * pw * k)))
-        d.ellipse([qx - pw * k, qy - pw * k, qx + pw * k, qy + pw * k], fill=255)
-    parts.append(m)
+    if play:
+        pl = mark['play']
+        pw = pl['w'] * boost / 2
+        m, d = layer()
+        pts = [P(*q) for q in pl['points']]
+        d.polygon(pts, fill=255)
+        for i, (qx, qy) in enumerate(pts):
+            nx, ny = pts[(i + 1) % 3]
+            d.line([(qx, qy), (nx, ny)], fill=255, width=max(1, round(2 * pw * k)))
+            d.ellipse([qx - pw * k, qy - pw * k, qx + pw * k, qy + pw * k], fill=255)
+        parts.append(m)
     out = parts[0]
     for p in parts[1:]:
         out = ImageChops.lighter(out, p)
@@ -189,7 +202,10 @@ def mark_mask(mark: dict, size: tuple[int, int], scale: float, ox: float, oy: fl
 
 
 def mark_bbox(mark: dict, boost: float, spine: bool = True) -> tuple[float, float, float, float]:
-    """The inked box of the mark in grid units (strokes included), measured from a render."""
+    """The inked box of the mark in grid units (strokes included), measured from a render.
+
+    The play triangle sits inside the notebook, so the box is the same without it.
+    """
     n = 2048
     scale = n / mark['size']
     box = mark_mask(mark, (n, n), scale, 0, 0, boost, spine).getbbox()
@@ -197,7 +213,7 @@ def mark_bbox(mark: dict, boost: float, spine: bool = True) -> tuple[float, floa
 
 
 def tile(mark: dict, px: int, radius_ratio: float, inset: float = 0.0, mark_share: float | None = None,
-         boost: float = 1.0, shadow: dict | None = None, spine: bool = True) -> Image.Image:
+         boost: float = 1.0, shadow: dict | None = None, spine: bool = True, play: bool = True) -> Image.Image:
     """The icon at `px` pixels: the green rounded square with the white mark.
 
     Without `mark_share` the mark keeps the icon's own proportions (its grid
@@ -223,7 +239,7 @@ def tile(mark: dict, px: int, radius_ratio: float, inset: float = 0.0, mark_shar
         scale = mark_share * side / (by1 - by0)
         ox = (big - (bx1 - bx0) * scale) / 2 - bx0 * scale
         oy = (big - (by1 - by0) * scale) / 2 - by0 * scale
-    mask = mark_mask(mark, img.size, scale, ox, oy, boost, spine)
+    mask = mark_mask(mark, img.size, scale, ox, oy, boost, spine, play)
     img.paste(Image.new('RGBA', img.size, (255, 255, 255, 255)), (0, 0), mask)
     return img.resize((px, px), Image.BOX)
 
@@ -262,31 +278,48 @@ def icns(mark: dict) -> None:
         shutil.rmtree(tmp.parent)
 
 
-def template_icon(mark: dict, factor: int) -> Image.Image:
-    """The mark alone, black on transparent, GLYPH_H points tall, centred in the slot."""
-    w, h = TEMPLATE_W * factor * SS, TEMPLATE_H * factor * SS
+def template_size(points: int) -> tuple[int, int]:
+    """The slot of the `points`-tall template, in points: (width, height)."""
+    mark = load_mark(MARK)
     bx0, by0, bx1, by1 = mark_bbox(mark, STROKE_BOOST)
-    scale = GLYPH_H * factor * SS / (by1 - by0)
+    glyph_w = (points - 2 * TEMPLATE_AIR) * (bx1 - bx0) / (by1 - by0)
+    w = math.ceil(glyph_w + 1)
+    return (w + w % 2, points)
+
+
+def template_icon(mark: dict, points: int, factor: int) -> Image.Image:
+    """The mark alone, black on transparent, in the `points`-tall slot at `factor`x, centred.
+
+    The play triangle only from PLAY_FROM points: the menu bar always shows the
+    template at its points size, whatever the display's scale.
+    """
+    tw, th = template_size(points)
+    w, h = tw * factor * SS, th * factor * SS
+    bx0, by0, bx1, by1 = mark_bbox(mark, STROKE_BOOST)
+    scale = (points - 2 * TEMPLATE_AIR) * factor * SS / (by1 - by0)
     ox = (w - (bx1 - bx0) * scale) / 2 - bx0 * scale
     oy = (h - (by1 - by0) * scale) / 2 - by0 * scale
-    mask = mark_mask(mark, (w, h), scale, ox, oy, STROKE_BOOST)
+    mask = mark_mask(mark, (w, h), scale, ox, oy, STROKE_BOOST, play=points >= PLAY_FROM)
     img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
     img.paste(Image.new('RGBA', img.size, (0, 0, 0, 255)), (0, 0), mask)
-    return img.resize((TEMPLATE_W * factor, TEMPLATE_H * factor), Image.BOX)
+    return img.resize((tw * factor, th * factor), Image.BOX)
 
 
-def coloured_mark(mark: dict, px: int, tray: bool = False) -> Image.Image:
+def coloured_mark(mark: dict, px: int, tray: bool = False, play: bool = True) -> Image.Image:
     """The coloured square edge to edge with soft corners; for a tray slot the mark fills more of it."""
     if tray:
-        return tile(mark, px, 0.22, mark_share=TRAY_GLYPH, boost=STROKE_BOOST)
+        return tile(mark, px, 0.22, mark_share=TRAY_GLYPH, boost=STROKE_BOOST, play=play)
     return tile(mark, px, 0.22)
 
 
 def tray_icons(mark: dict) -> None:
     out = ROOT / 'src-tauri' / 'icons'
-    template_icon(mark, 1).save(out / 'tray-template.png')
-    template_icon(mark, 2).save(out / 'tray-template@2x.png')
-    frames = [coloured_mark(mark, s, tray=True) for s in ICO_SIZES]
+    for old in out.glob('tray-template*.png'):
+        old.unlink()
+    for points in TEMPLATES:
+        template_icon(mark, points, 1).save(out / f'tray-template-{points}.png')
+        template_icon(mark, points, 2).save(out / f'tray-template-{points}@2x.png')
+    frames = [coloured_mark(mark, s, tray=True, play=s >= PLAY_FROM) for s in ICO_SIZES]
     frames[-1].save(out / 'tray.ico', format='ICO', sizes=[(s, s) for s in ICO_SIZES], append_images=frames[:-1])
 
 
@@ -394,7 +427,7 @@ def preview() -> None:
     bars = [((236, 236, 236, 255), (0, 0, 0, 216)), ((40, 40, 40, 255), (255, 255, 255, 255))]
     tiles = []
     for bg, ink in bars:
-        for name, factor in (('tray-template.png', 1), ('tray-template@2x.png', 2)):
+        for name, factor in [(f'tray-template-{p}{s}.png', f) for p in TEMPLATES for s, f in (('', 1), ('@2x', 2))]:
             glyph = Image.open(icons / name).convert('RGBA')
             pad = 4 * factor
             tile = Image.new('RGBA', (glyph.width + 2 * pad, 24 * factor), bg)
@@ -450,6 +483,11 @@ if __name__ == '__main__':
             icns(load_mark(MARK))
         sys.exit(0)
     geometry = load_mark(MARK)
+    if '--tray' in sys.argv:
+        tray_icons(geometry)
+        if '--preview' in sys.argv:
+            preview()
+        sys.exit(0)
     app_icon(geometry)
     tray_icons(geometry)
     msix_assets(geometry)

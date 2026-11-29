@@ -1028,6 +1028,17 @@ pub fn main_take_arrival() -> Option<main_window::Arrival> {
     main_window::take_arrival()
 }
 
+/// The bytes of the one file dropped on Lexpad's window that the page heard
+/// of as `lexpad:file-dropped` (main_window.rs), once. Off the main thread.
+#[tauri::command]
+pub async fn main_take_drop(id: String) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || main_window::take_drop(&id))
+        .await
+        .map_err(|_| err(Failure::Error))?
+        .map(tauri::ipc::Response::new)
+        .map_err(|_| err(Failure::Error))
+}
+
 /// Whether `path` is a plain path of the web app: one leading slash, no
 /// second one after it, no backslash, no whitespace or control characters,
 /// and still the web app's origin once joined to it. The same rule as the
@@ -1305,6 +1316,19 @@ mod tests {
         assert!(super::app_path("/words/01M43H5KGS4XJQX824GWWRSRVS?x=1").is_some());
         // "See Pro" opens the Plan page inside Lexpad's window, never a web page.
         assert!(super::app_path(super::PLAN_PATH).is_some());
+        // The one-time checkout link (uiux 2026-11-29-desktop-next §4): the token
+        // (URL-safe, up to ~64 characters) stays in the query as given.
+        let token = "Ab3_-x".repeat(11);
+        let checkout = super::app_path(&format!("/pro/checkout?t={token}")).unwrap();
+        assert_eq!(
+            checkout.as_str(),
+            format!("{}/pro/checkout?t={token}", crate::config::APP_ORIGIN)
+        );
+        assert_eq!(checkout.query(), Some(format!("t={token}").as_str()));
+        // Home's Resume of an episode, through open_lexpad (§1.3).
+        let resume = super::app_path("/podcasts/e/01JDZ4W5X6Y7Z8A9B0C1D2E3F4?resume=1").unwrap();
+        assert_eq!(resume.path(), "/podcasts/e/01JDZ4W5X6Y7Z8A9B0C1D2E3F4");
+        assert_eq!(resume.query(), Some("resume=1"));
         for bad in [
             "settings",
             "//evil.example/x",

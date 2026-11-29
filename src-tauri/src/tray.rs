@@ -6,7 +6,8 @@
 //! The icons are drawn by `scripts/icons.py` from the Lexpad mark:
 //! - macOS: a template image (black on transparent; the system tints it for
 //!   light and dark menu bars) with a 1x and a 2x representation, so it is
-//!   sharp on every display.
+//!   sharp on every display: the 18 pt slot's (`tray-template-18`), one
+//!   colour, no play triangle (it smudged the notebook under 22 pt).
 //! - Windows: the coloured mark from `tray.ico`, at the frame that matches
 //!   the system's small-icon size for its display scaling.
 
@@ -30,9 +31,13 @@ struct EverywhereItem {
     shown: Mutex<bool>,
 }
 
-/// The status item's slot in points (the size scripts/icons.py draws).
+/// The menu-bar template at 1x and 2x (scripts/icons.py, the 18 pt slot).
+/// The slot's size in points is the 1x image's size in pixels.
 #[cfg(target_os = "macos")]
-const TEMPLATE_POINTS: (f64, f64) = (16.0, 18.0);
+const TEMPLATE: [&[u8]; 2] = [
+    include_bytes!("../icons/tray-template-18.png"),
+    include_bytes!("../icons/tray-template-18@2x.png"),
+];
 
 /// macOS opens a menu-bar item on the press, Windows a tray item on the release.
 const OPENS_ON: MouseButtonState = if cfg!(target_os = "macos") {
@@ -100,9 +105,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 
     #[cfg(target_os = "macos")]
     let builder = builder
-        .icon(tauri::image::Image::from_bytes(include_bytes!(
-            "../icons/tray-template@2x.png"
-        ))?)
+        .icon(tauri::image::Image::from_bytes(TEMPLATE[1])?)
         .icon_as_template(true);
     #[cfg(not(target_os = "macos"))]
     let builder = builder.icon(windows_icon()?);
@@ -191,13 +194,12 @@ fn set_template_image(item: &objc2_app_kit::NSStatusItem) {
     let Some(button) = item.button(mtm) else {
         return;
     };
-    let (w, h) = TEMPLATE_POINTS;
-    let size = NSSize::new(w, h);
+    let Some((w, h)) = png_size(TEMPLATE[0]) else {
+        return;
+    };
+    let size = NSSize::new(f64::from(w), f64::from(h));
     let image = NSImage::initWithSize(NSImage::alloc(), size);
-    for png in [
-        &include_bytes!("../icons/tray-template.png")[..],
-        &include_bytes!("../icons/tray-template@2x.png")[..],
-    ] {
+    for png in TEMPLATE {
         let data = NSData::with_bytes(png);
         if let Some(rep) = NSBitmapImageRep::imageRepWithData(&data) {
             rep.setSize(size);
@@ -206,6 +208,16 @@ fn set_template_image(item: &objc2_app_kit::NSStatusItem) {
     }
     image.setTemplate(true);
     button.setImage(Some(&image));
+}
+
+/// A PNG's width and height in pixels, from its IHDR chunk.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    if png.len() < 24 || &png[..8] != b"\x89PNG\r\n\x1a\n" || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let be = |at: usize| u32::from_be_bytes([png[at], png[at + 1], png[at + 2], png[at + 3]]);
+    Some((be(16), be(20)))
 }
 
 /// The tray.ico frame for the system's small-icon size (16 px at 100%,
@@ -258,7 +270,42 @@ pub fn pick_size(sizes: &[u32], want: u32) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{pick_size, STILL_HERE};
+    use super::{pick_size, png_size, STILL_HERE};
+
+    /// The menu-bar template: 1x and 2x of one slot, the 2x exactly twice the
+    /// 1x, an 18 pt tall slot (what the status item shows) on every build.
+    #[test]
+    fn the_menu_bar_template_is_one_slot_at_1x_and_2x() {
+        let one = png_size(include_bytes!("../icons/tray-template-18.png")).unwrap();
+        let two = png_size(include_bytes!("../icons/tray-template-18@2x.png")).unwrap();
+        assert_eq!(one.1, 18);
+        assert_eq!(two, (one.0 * 2, one.1 * 2));
+        for (a, b) in [
+            (
+                &include_bytes!("../icons/tray-template-16.png")[..],
+                &include_bytes!("../icons/tray-template-16@2x.png")[..],
+            ),
+            (
+                &include_bytes!("../icons/tray-template-22.png")[..],
+                &include_bytes!("../icons/tray-template-22@2x.png")[..],
+            ),
+        ] {
+            let (one, two) = (png_size(a).unwrap(), png_size(b).unwrap());
+            assert_eq!(two, (one.0 * 2, one.1 * 2));
+        }
+        assert_eq!(png_size(b"not a png"), None);
+    }
+
+    /// tray.ico has the frames Windows picks from (100% to 300% scaling).
+    #[test]
+    fn the_windows_tray_icon_has_every_frame() {
+        let dir =
+            ico::IconDir::read(std::io::Cursor::new(include_bytes!("../icons/tray.ico"))).unwrap();
+        let sizes: Vec<u32> = dir.entries().iter().map(|e| e.width()).collect();
+        for s in [16, 20, 24, 32, 48] {
+            assert!(sizes.contains(&s), "{s} in {sizes:?}");
+        }
+    }
 
     #[test]
     fn the_windows_hint_says_what_the_spec_says() {

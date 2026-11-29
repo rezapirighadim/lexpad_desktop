@@ -4,8 +4,9 @@
 # three times over, each run a fresh start, a Quit and a start right after it,
 # the case that left no icon (0.3.30); the check looks inside the overflow
 # too, so a hidden icon is told from a missing one. Then the taskbar button's
-# "Quit Lexpad" (scripts/jumplist-check.ps1). A run on a pull request that
-# touches either, and by hand.
+# "Quit Lexpad" (scripts/jumplist-check.ps1). Before installing, a picture of
+# the NSIS installer's first page (scripts/installer-shot.ps1), kept with the
+# run. A run on a pull request that touches any of them, and by hand.
 name: tray
 on:
   pull_request:
@@ -14,6 +15,8 @@ on:
       - 'scripts/tray-check.ps1'
       - 'src-tauri/src/jump_list.rs'
       - 'scripts/jumplist-check.ps1'
+      - 'scripts/installer-shot.ps1'
+      - 'src-tauri/installer/**'
       - '.github/workflows/tray.yml'
   workflow_dispatch:
 
@@ -51,6 +54,14 @@ jobs:
       - run: scripts/ffmpeg/fetch-prebuilt.sh win64
         shell: bash
       - run: pnpm tauri build --bundles nsis
+      - name: The installer's first page, as a learner sees it
+        # A picture for review; the tray checks after it run either way.
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: powershell
+        run: |
+          $setup = Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe' | Select-Object -First 1
+          ./scripts/installer-shot.ps1 -Setup $setup.FullName
       - name: Install
         shell: pwsh
         run: |
@@ -88,3 +99,4 @@ jobs:
           path: |
             tray-check-run*/
             jumplist-check/
+            installer-shot/

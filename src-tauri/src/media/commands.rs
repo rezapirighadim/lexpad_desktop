@@ -77,22 +77,24 @@ pub async fn media_engine(media: Media<'_>) -> Result<EngineDto, String> {
 }
 
 /// The system's open dialog, for videos and subtitles (several at once).
+/// `filter` is what the page asks for first (`subtitles` from "Add a
+/// file…", `files::pick_filters`); a page that sends none gets the dialog
+/// as it always was. Whatever is chosen is sorted the same way, so a video
+/// picked under All files still opens as a video.
 #[tauri::command]
 pub async fn media_pick<R: Runtime>(
     app: AppHandle<R>,
     media: Media<'_>,
+    filter: Option<String>,
 ) -> Result<Dropped, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
-    let mut exts: Vec<&str> = files::VIDEO_EXTS.to_vec();
-    exts.extend_from_slice(files::SUBTITLE_EXTS);
-    app.dialog()
-        .file()
-        .add_filter("Videos and subtitles", &exts)
-        .add_filter("Videos", files::VIDEO_EXTS)
-        .add_filter("Subtitles", files::SUBTITLE_EXTS)
-        .pick_files(move |picked| {
-            let _ = tx.send(picked);
-        });
+    let mut dialog = app.dialog().file();
+    for (name, exts) in files::pick_filters(filter.as_deref(), cfg!(target_os = "macos")) {
+        dialog = dialog.add_filter(name, &exts);
+    }
+    dialog.pick_files(move |picked| {
+        let _ = tx.send(picked);
+    });
     let picked = rx.await.map_err(|_| "cancelled")?.unwrap_or_default();
     let paths: Vec<PathBuf> = picked
         .into_iter()

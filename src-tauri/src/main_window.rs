@@ -25,6 +25,7 @@ use tauri_plugin_opener::OpenerExt as _;
 
 use crate::config;
 use crate::placement::{self, Area};
+use crate::player_window;
 use crate::settings::WindowPlace;
 use crate::state::AppState;
 
@@ -362,9 +363,231 @@ pub fn remember(app: &AppHandle) {
     }
 }
 
+/* ------------------------------------------------------------ closing */
+
+/// The core's side of closing this window, as for the Player
+/// (`player_window::CloseGuard`): a page that listens for the close (to save
+/// where a podcast episode was and let its voice fade, uiux
+/// 2026-11-29-desktop-next §3.2) finishes it with `destroy()`; if it never
+/// does, the core closes the window on a second request at once, or
+/// `player_window::CLOSE_FALLBACK` after the first. A page that does not
+/// listen is closed by Tauri at once, as before, and the guard's timer then
+/// finds nothing to do.
+static CLOSING: Mutex<player_window::CloseGuard> = Mutex::new(player_window::CloseGuard::new());
+
+fn destroy_now(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(LABEL) {
+        let _ = win.destroy();
+    }
+}
+
+/// A close request reached Lexpad's window.
+pub fn close_requested(app: &AppHandle) {
+    match CLOSING.lock().map(|mut g| g.request()) {
+        Ok(player_window::CloseStep::Destroy) => destroy_now(app),
+        Ok(player_window::CloseStep::Arm(ticket)) => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(player_window::CLOSE_FALLBACK);
+                if CLOSING.lock().is_ok_and(|mut g| g.timed_out(ticket)) {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || destroy_now(&handle));
+                }
+            });
+        }
+        Err(_) => destroy_now(app),
+    }
+}
+
+/// Lexpad's window is gone: no close is pending, and a dropped file waiting
+/// for its page is let go.
+pub fn destroyed() {
+    if let Ok(mut g) = CLOSING.lock() {
+        g.closed();
+    }
+    if let Ok(mut d) = DROPPED.lock() {
+        *d = None;
+    }
+}
+
+/* ------------------------------------------------------- dropped files */
+
+/// The event the page hears when one file that is not a video or a subtitle
+/// was dropped on the window: `{id, name, size}`. The page reads it with
+/// `main_take_drop(id)` if it wants it (First words' Kindle step: a
+/// `vocab.db` or `My Clippings.txt`, uiux 2026-11-29-desktop-next §3.8);
+/// Tauri takes every drop on the window, so the page's own `drop` event never
+/// carries the file.
+pub const FILE_DROPPED_EVENT: &str = "lexpad:file-dropped";
+
+/// The most the core reads into memory for the page. Only a guard for the
+/// app's memory: the page applies the server's own import limit (GET /config
+/// `importMaxBytes`) to the `size` it is told before it asks for the bytes.
+pub const DROP_READ_MAX: u64 = 256 * 1024 * 1024;
+
+/// What the page is told about a dropped file. Never its path.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Dropped {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+}
+
+/// The one file waiting for the page: its id and where it is.
+static DROPPED: Mutex<Option<(String, std::path::PathBuf)>> = Mutex::new(None);
+
+/// The file of a drop the page may have: exactly one path (a folder or
+/// several files are not for it).
+pub fn drop_candidate(paths: &[std::path::PathBuf]) -> Option<&std::path::Path> {
+    match paths {
+        [one] => Some(one.as_path()),
+        _ => None,
+    }
+}
+
+/// The name the page is told: the file's own name, without control
+/// characters, at most 255 characters.
+pub fn drop_name(path: &std::path::Path) -> Option<String> {
+    let name: String = path
+        .file_name()?
+        .to_string_lossy()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(255)
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// One file (not a video or subtitle) was dropped on Lexpad's window.
+pub fn dropped(app: &AppHandle, paths: &[std::path::PathBuf]) {
+    let Some(path) = drop_candidate(paths) else {
+        return;
+    };
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    let Some(name) = drop_name(path).filter(|_| meta.is_file()) else {
+        return;
+    };
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    if let Ok(mut d) = DROPPED.lock() {
+        *d = Some((id.clone(), path.to_owned()));
+    }
+    let _ = app.emit_to(
+        LABEL,
+        FILE_DROPPED_EVENT,
+        Dropped {
+            id,
+            name,
+            size: meta.len(),
+        },
+    );
+}
+
+/// The bytes of the dropped file `id`, once: the slot is emptied. Refused when
+/// `id` is not the waiting file, it is gone, or it is over `DROP_READ_MAX`.
+pub fn take_drop(id: &str) -> Result<Vec<u8>, &'static str> {
+    let path = {
+        let mut slot = DROPPED.lock().map_err(|_| "busy")?;
+        match slot.as_ref() {
+            Some((waiting, _)) if waiting == id => slot.take().map(|(_, p)| p),
+            _ => None,
+        }
+    }
+    .ok_or("no such file")?;
+    let size = std::fs::metadata(&path).map_err(|_| "gone")?.len();
+    if size > DROP_READ_MAX {
+        return Err("too big");
+    }
+    std::fs::read(&path).map_err(|_| "unreadable")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_one_dropped_file_reaches_the_page_by_its_name() {
+        use std::path::PathBuf;
+        let one = vec![PathBuf::from("/Volumes/Kindle/system/vocabulary/vocab.db")];
+        assert_eq!(
+            drop_candidate(&one),
+            Some(std::path::Path::new(
+                "/Volumes/Kindle/system/vocabulary/vocab.db"
+            ))
+        );
+        assert_eq!(drop_candidate(&[]), None);
+        let two = vec![
+            PathBuf::from("/a/vocab.db"),
+            PathBuf::from("/a/My Clippings.txt"),
+        ];
+        assert_eq!(drop_candidate(&two), None);
+        assert_eq!(drop_name(&one[0]).as_deref(), Some("vocab.db"));
+        assert_eq!(
+            drop_name(std::path::Path::new("/a/My\u{7}Clippings.txt")).as_deref(),
+            Some("MyClippings.txt")
+        );
+        assert_eq!(drop_name(std::path::Path::new("/")), None);
+        let long = format!("/a/{}.db", "x".repeat(400));
+        assert_eq!(
+            drop_name(std::path::Path::new(&long))
+                .unwrap()
+                .chars()
+                .count(),
+            255
+        );
+    }
+
+    #[test]
+    fn a_dropped_file_is_read_once_and_only_by_its_id() {
+        let dir =
+            std::env::temp_dir().join(format!("lexpad-drop-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("vocab.db");
+        std::fs::write(&file, b"SQLite format 3\0").unwrap();
+        *DROPPED.lock().unwrap() = Some(("abc".into(), file.clone()));
+        assert_eq!(take_drop("other"), Err("no such file"));
+        assert_eq!(take_drop("abc").unwrap(), b"SQLite format 3\0");
+        // Once: the slot is empty now.
+        assert_eq!(take_drop("abc"), Err("no such file"));
+        // A file gone before the page asked.
+        *DROPPED.lock().unwrap() = Some(("gone".into(), dir.join("missing.db")));
+        assert_eq!(take_drop("gone"), Err("gone"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(FILE_DROPPED_EVENT, "lexpad:file-dropped");
+        assert_eq!(
+            serde_json::to_value(Dropped {
+                id: "a".into(),
+                name: "vocab.db".into(),
+                size: 3
+            })
+            .unwrap(),
+            serde_json::json!({"id": "a", "name": "vocab.db", "size": 3})
+        );
+    }
+
+    /// Media may start without a click in Lexpad's window and the Player (a
+    /// Resume from Home starts the episode in the other window, uiux
+    /// 2026-11-29-desktop-next §1.3): wry's default (`autoplay: true`) sets
+    /// WKWebView's `mediaTypesRequiringUserActionForPlayback` to none and gives
+    /// WebView2 `--autoplay-policy=no-user-gesture-required`, but only while no
+    /// window passes its own browser arguments (they replace wry's, and every
+    /// WebView2 of the app shares one environment). Keep it that way.
+    #[test]
+    fn no_window_replaces_the_webviews_browser_arguments() {
+        for (name, src) in [
+            ("main_window.rs", include_str!("main_window.rs")),
+            ("player_window.rs", include_str!("player_window.rs")),
+            ("lib.rs", include_str!("lib.rs")),
+            ("panel.rs", include_str!("panel.rs")),
+            ("popup.rs", include_str!("popup.rs")),
+            ("../tauri.conf.json", include_str!("../tauri.conf.json")),
+        ] {
+            let call = ["additional_browser_args", "("].concat();
+            let key = ["additionalBrowser", "Args"].concat();
+            assert!(!src.contains(&call) && !src.contains(&key), "{name}");
+        }
+    }
     use crate::placement::Screen;
 
     fn url(s: &str) -> Url {

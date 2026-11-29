@@ -29,6 +29,16 @@ const GAP: f64 = 6.0;
 /// round trip from the blur to the click event, short enough that a person
 /// clicking twice on purpose is not ignored.
 const REOPEN_GUARD: Duration = Duration::from_millis(300);
+/// Windows: a click on the icon in the taskbar's overflow flyout shows the
+/// panel and focuses it, then the flyout closes and the shell hands the
+/// foreground back to the window that had it before (often the Player, which
+/// a launch opens), so the panel is blurred a moment after it opened and the
+/// blur used to hide it (tray CI, Windows 10: 2 failed runs of 6, 29 Nov 2026).
+/// A blur this soon after the panel was shown is that hand-back, not the
+/// learner leaving: the panel takes the focus back once instead of hiding.
+/// Long enough for the flyout to close, short enough that a learner who
+/// opens the panel and clicks away at once still sees it go.
+const SETTLE_AFTER_SHOW: Duration = Duration::from_millis(600);
 
 use crate::placement::{self, Side};
 pub use crate::placement::{Area, Screen};
@@ -101,6 +111,52 @@ pub fn place(icon: Area, w: f64, h: f64, screen: &Screen, gap: f64) -> (f64, f64
     }
 }
 
+/// What a blur of the panel does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnBlur {
+    /// The learner left: put the panel away.
+    Hide,
+    /// The shell took the focus back right after the panel opened: take it
+    /// again (once per opening) and keep the panel.
+    Refocus,
+}
+
+/// What a blur at `now` means, for a panel shown at `shown_at` that has
+/// already taken its focus back `refocused` times since. Only on Windows
+/// (`settles`): the macOS menu bar never hands the focus back.
+pub fn on_blur(shown_at: Option<Instant>, refocused: bool, now: Instant, settles: bool) -> OnBlur {
+    let settling = shown_at.is_some_and(|t| now.saturating_duration_since(t) < SETTLE_AFTER_SHOW);
+    if settles && settling && !refocused {
+        OnBlur::Refocus
+    } else {
+        OnBlur::Hide
+    }
+}
+
+/// The panel lost the focus: hides it, unless it is the shell's hand-back
+/// right after it opened (`on_blur`), when it takes the focus back.
+pub fn blurred(app: &AppHandle) {
+    let now = Instant::now();
+    let decision = SHOWN
+        .lock()
+        .map(|mut s| {
+            let d = on_blur(s.shown_at, s.refocused, now, cfg!(windows));
+            if d == OnBlur::Refocus {
+                s.refocused = true;
+            }
+            d
+        })
+        .unwrap_or(OnBlur::Hide);
+    match decision {
+        OnBlur::Hide => hide(app, false),
+        OnBlur::Refocus => {
+            if let Some(win) = app.get_webview_window(LABEL) {
+                let _ = win.set_focus();
+            }
+        }
+    }
+}
+
 /// Whether a click on the icon is the one that just closed the panel.
 pub fn is_closing_click(hidden_at: Option<Instant>, now: Instant) -> bool {
     hidden_at.is_some_and(|t| now.saturating_duration_since(t) < REOPEN_GUARD)
@@ -108,6 +164,10 @@ pub fn is_closing_click(hidden_at: Option<Instant>, now: Instant) -> bool {
 
 struct Shown {
     hidden_at: Option<Instant>,
+    /// When the panel was last shown, and whether a blur since has already
+    /// taken the focus back (`on_blur`).
+    shown_at: Option<Instant>,
+    refocused: bool,
     /// The panel's height in points, as the page last asked for it.
     height: f64,
     /// The icon's rectangle in placement units, where the panel last opened:
@@ -121,6 +181,8 @@ struct Shown {
 
 static SHOWN: Mutex<Shown> = Mutex::new(Shown {
     hidden_at: None,
+    shown_at: None,
+    refocused: false,
     height: 420.0,
     icon: None,
     screen: None,
@@ -287,6 +349,10 @@ fn show_with(app: &AppHandle, icon: tauri::Rect, event: &str) {
             };
         }
     }
+    if let Ok(mut s) = SHOWN.lock() {
+        s.shown_at = Some(Instant::now());
+        s.refocused = false;
+    }
     let _ = win.show();
     let _ = win.set_focus();
     // The hint points at the icon; the panel itself needs nothing.
@@ -311,6 +377,7 @@ pub fn hide(app: &AppHandle, give_back: bool) {
     }
     if let Ok(mut s) = SHOWN.lock() {
         s.hidden_at = Some(Instant::now());
+        s.shown_at = None;
     }
     if give_back {
         crate::popup::give_focus_back(app);
@@ -520,6 +587,24 @@ mod tests {
         assert!(screen.work.holds(&grown));
         let huge = placement::regrow(r, Side::Above, 5000.0, screen.work, 0.0);
         assert!(screen.work.holds(&huge));
+    }
+
+    #[test]
+    fn the_shells_hand_back_right_after_opening_keeps_the_panel() {
+        let shown = Instant::now();
+        let soon = shown + Duration::from_millis(120);
+        // Windows: the overflow flyout closing hands the focus back at once.
+        assert_eq!(on_blur(Some(shown), false, soon, true), OnBlur::Refocus);
+        // Only once per opening: a second blur is the learner leaving.
+        assert_eq!(on_blur(Some(shown), true, soon, true), OnBlur::Hide);
+        // Later, a blur is a click elsewhere.
+        assert_eq!(
+            on_blur(Some(shown), false, shown + Duration::from_secs(2), true),
+            OnBlur::Hide
+        );
+        // A hidden panel, or macOS, always hides.
+        assert_eq!(on_blur(None, false, soon, true), OnBlur::Hide);
+        assert_eq!(on_blur(Some(shown), false, soon, false), OnBlur::Hide);
     }
 
     #[test]

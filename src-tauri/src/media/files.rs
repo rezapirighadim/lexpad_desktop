@@ -21,6 +21,42 @@ pub const SUBTITLE_EXTS: &[&str] = &["srt", "vtt", "webvtt", "ass", "ssa"];
 /// Subtitle files it recognises but cannot show: pictures (VobSub's
 /// .idx/.sub, Blu-ray's .sup) and formats not read yet (SAMI, MicroDVD).
 pub const UNSUPPORTED_SUBTITLE_EXTS: &[&str] = &["idx", "sub", "sup", "smi", "sami"];
+/// What "Add a file…" offers first: the subtitle files a learner may have,
+/// including two the player names but cannot read (.sub, .txt), so the
+/// dialog shows them and the page can say why one did not load.
+pub const PICK_SUBTITLE_EXTS: &[&str] = &["srt", "vtt", "webvtt", "ass", "ssa", "sub", "txt"];
+
+/// One filter of the open dialog: its name and its extensions.
+pub type PickFilter = (&'static str, Vec<&'static str>);
+
+/// The open dialog's filters, in order. `what` is the page's ask
+/// (`media_pick`'s `filter`): `subtitles` puts Subtitles first and All
+/// files second, so a video can still be chosen; anything else, or none
+/// (a page from before the ask), keeps the dialog as it always was.
+/// macOS has no filter menu and joins every list into one, where "*"
+/// would mean nothing: there Subtitles comes with the videos instead.
+pub fn pick_filters(what: Option<&str>, macos: bool) -> Vec<PickFilter> {
+    match what {
+        Some("subtitles") if macos => vec![
+            ("Subtitles", PICK_SUBTITLE_EXTS.to_vec()),
+            ("Videos", VIDEO_EXTS.to_vec()),
+        ],
+        Some("subtitles") => vec![
+            ("Subtitles", PICK_SUBTITLE_EXTS.to_vec()),
+            ("All files", vec!["*"]),
+        ],
+        _ => {
+            let mut both: Vec<&'static str> = VIDEO_EXTS.to_vec();
+            both.extend_from_slice(SUBTITLE_EXTS);
+            vec![
+                ("Videos and subtitles", both),
+                ("Videos", VIDEO_EXTS.to_vec()),
+                ("Subtitles", SUBTITLE_EXTS.to_vec()),
+            ]
+        }
+    }
+}
+
 /// The most files one drop or one folder scan grants.
 const MAX_GRANT: usize = 2000;
 
@@ -269,6 +305,30 @@ fn media_in(dir: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_open_dialog_puts_subtitles_first_when_asked() {
+        let names = |f: &[PickFilter]| f.iter().map(|(n, _)| *n).collect::<Vec<_>>();
+        // A page from before the ask, or an ask this core does not know: the dialog as it was.
+        let old = pick_filters(None, false);
+        assert_eq!(names(&old), ["Videos and subtitles", "Videos", "Subtitles"]);
+        assert_eq!(pick_filters(Some("films"), false), old);
+        assert_eq!(pick_filters(None, true), old);
+        assert!(old[0].1.contains(&"mkv") && old[0].1.contains(&"srt"));
+        // "Add a file…": Subtitles, then All files.
+        let subs = pick_filters(Some("subtitles"), false);
+        assert_eq!(names(&subs), ["Subtitles", "All files"]);
+        for ext in ["srt", "vtt", "ass", "ssa", "sub", "txt"] {
+            assert!(subs[0].1.contains(&ext), "{ext} is in the Subtitles filter");
+        }
+        assert!(!subs[0].1.contains(&"mp4"));
+        assert_eq!(subs[1].1, ["*"]);
+        // macOS joins the lists: the videos stay choosable, and no "*" reaches it.
+        let mac = pick_filters(Some("subtitles"), true);
+        assert_eq!(names(&mac), ["Subtitles", "Videos"]);
+        assert!(mac.iter().all(|(_, e)| !e.contains(&"*")));
+        assert!(mac[1].1.contains(&"mp4"));
+    }
 
     #[test]
     fn a_films_related_subtitles_share_its_name() {
