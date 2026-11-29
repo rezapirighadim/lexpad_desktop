@@ -47,6 +47,9 @@ src-tauri/src/tray.rs            the menu-bar / tray icon (the 18 pt template at
 src-tauri/src/jump_list.rs       Windows: "Quit Lexpad" in the taskbar button's right-click menu (a Jump List task, `--quit`, both buttons); scripts/jumplist-check.ps1 checks it in CI
 src-tauri/src/everywhere.rs      the tray's "Lexpad on your phone…" / "Lexpad everywhere…" row and menu item: GET /me/surfaces (android/ios everUsed), remembered once true (tested)
 src-tauri/src/panel.rs           the panel window: placing it from the icon's rect on any monitor (tested), showing, hiding
+                                 A blur hides it, except the Windows shell's focus hand-back within 600 ms of opening (the
+                                 overflow flyout closing): then it takes the focus back once (`on_blur`, tested; tray CI checks
+                                 the panel is still open 3 s after the click)
 src-tauri/src/capture/           reading the selection: macos.rs (AX, then ⌘C), windows.rs (UIA, then Ctrl+C)
 src-tauri/src/services_macos.rs  "Add to Lexpad" in the macOS Services menu; in the Mac App Store build its first-launch probe
 src-tauri/src/services_live.rs   the probe's rules: when ⌘⇧L's service is live, the other copy, giving up (tested)

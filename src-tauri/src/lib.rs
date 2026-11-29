@@ -465,9 +465,10 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         (popup::LABEL, WindowEvent::Focused(false)) => {
             let _ = window.hide();
         }
-        // The panel too; the app clicked into already has the keyboard.
+        // The panel too; the app clicked into already has the keyboard. Not
+        // the shell's hand-back right after it opened (`panel::on_blur`).
         (panel::LABEL, WindowEvent::Focused(false)) => {
-            panel::hide(window.app_handle(), false);
+            panel::blurred(window.app_handle());
         }
         (SETTINGS, WindowEvent::CloseRequested { api, .. }) => {
             api.prevent_close();

@@ -325,6 +325,18 @@ if (-not $r) {
   } else {
     Fail 'a left-click on the icon did not open the panel'
   }
+  # It stays: a panel that the shell's focus hand-back (the overflow flyout
+  # closing) blurs a moment after it opened must not hide itself then
+  # (panel::on_blur; 2 failed runs of 6 on Windows 10, 29 Nov 2026).
+  Start-Sleep -Seconds 1
+  $still = [TrayWin]::Windows([uint32]$run.Process.Id, $null) | Where-Object {
+    $pr = New-Object TrayWin+RECT
+    [void][TrayWin]::GetWindowRect($_, [ref]$pr)
+    [TrayWin]::IsWindowVisible($_) -and [TrayWin]::ClassOf($_) -ne 'tray_icon_app' -and [TrayWin]::TitleOf($_) -eq 'Lexpad' -and
+      ($pr.Right - $pr.Left) -gt 0 -and ($pr.Right - $pr.Left) -lt 600
+  } | Select-Object -First 1
+  if ($still) { Write-Host 'TRAY the panel is still open 3 s after the click' }
+  else { Shot '3-panel-gone'; Fail 'the panel did not stay open after the click' }
 }
 Stop-Process -Id $run.Process.Id -Force -ErrorAction SilentlyContinue
 
