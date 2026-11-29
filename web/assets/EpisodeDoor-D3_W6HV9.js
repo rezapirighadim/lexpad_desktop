@@ -1,0 +1,1 @@
+import{_ as e,o as t,t as n,v as r}from"./react-DN2VYfXu.js";var i=n();function a(){let{episodeId:n=``}=e(),[a]=r(),o=a.get(`resume`)===`1`;return n===``?(0,i.jsx)(t,{to:`/podcasts`,replace:!0}):(0,i.jsx)(t,{to:`/listen/${encodeURIComponent(n)}`,replace:!0,state:{from:`continue`,pressedElsewhere:o}})}export{a as EpisodeDoor};

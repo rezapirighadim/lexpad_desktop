@@ -22,6 +22,9 @@
 const PUSH_TAP_MESSAGE = 'lexpad:push-tap';
 const FALLBACK_TITLE = 'Lexpad';
 const ICON = '/icons/icon-192.png';
+/* The small monochrome badge Android draws in the status bar: the white mark on transparent
+   (logo v3, the Android app's own notification icon), never the full-colour icon. */
+const BADGE = '/icons/badge-96.png';
 
 function safePath(link) {
   if (typeof link !== 'string') return '/';
@@ -60,7 +63,7 @@ self.addEventListener('push', (event) => {
       self.registration.showNotification(title, {
         body,
         icon: ICON,
-        badge: ICON,
+        badge: BADGE,
         data: { link, kind },
       }),
       // Tell any open tab, so the bell on Today shows the dot at once. The

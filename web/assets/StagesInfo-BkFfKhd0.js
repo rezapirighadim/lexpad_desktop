@@ -1,0 +1,1 @@
+import{t as e}from"./react-DN2VYfXu.js";import{i as t}from"./i18n-12uihqEO.js";import{t as n}from"./InfoButton-n8jCRKIW.js";var r=e();function i(){return(0,r.jsx)(n,{label:t(`info.stages.about`),title:t(`info.stages.title`),lines:[t(`info.stages.info1`),t(`info.stages.info2`),t(`info.stages.info3`)],inRow:!0})}export{i as t};
