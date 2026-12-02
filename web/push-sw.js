@@ -42,6 +42,12 @@ function tapPath(data) {
   return safePath(typeof data.tap === 'string' && data.tap !== '' ? data.tap : data.link);
 }
 
+/* The push's kind as the server named it, or '' (the app checks it again, pushKind in pushLink.ts). */
+function tapKind(data) {
+  if (typeof data !== 'object' || data === null) return '';
+  return typeof data.kind === 'string' ? data.kind : '';
+}
+
 function readPayload(event) {
   if (!event.data) return {};
   try {
@@ -86,7 +92,11 @@ self.addEventListener('notificationclick', (event) => {
         // The app routes the link itself, so a tab that is already open keeps
         // its state instead of reloading.
         await open.focus();
-        open.postMessage({ type: PUSH_TAP_MESSAGE, link });
+        // The push's kind goes with it, so the app counts the open per kind (push.open).
+        const kind = tapKind(event.notification.data);
+        open.postMessage(
+          kind === '' ? { type: PUSH_TAP_MESSAGE, link } : { type: PUSH_TAP_MESSAGE, link, kind },
+        );
         return;
       }
       await self.clients.openWindow(new URL(link, self.location.origin).href);

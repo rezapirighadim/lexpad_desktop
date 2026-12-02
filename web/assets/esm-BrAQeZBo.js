@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./web-Bnt6Yrtp.js","./dist-Cqv6sOls.js","./rolldown-runtime-hePW80VL.js"])))=>i.map(i=>d[i]);
+import{S as e}from"./react-C2n29pNr.js";import{u as t}from"./dist-Cqv6sOls.js";var n=t(`InAppReview`,{web:()=>e(()=>import(`./web-Bnt6Yrtp.js`).then(e=>new e.InAppReviewWeb),__vite__mapDeps([0,1,2]),import.meta.url)});export{n as InAppReview};
