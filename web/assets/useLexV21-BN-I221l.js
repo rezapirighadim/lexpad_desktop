@@ -1,0 +1,1 @@
+import{On as e,Pn as t}from"./session-E7QzAz9g.js";function n(){return t().lexTab21}function r(){let n=t().lexTab21,r=e();return n&&!r}export{n,r as t};
