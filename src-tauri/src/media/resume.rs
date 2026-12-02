@@ -38,6 +38,10 @@ pub struct Entry {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<std::path::PathBuf>,
+    /// The Mac App Store build's app-scoped security bookmark of the file (base64), so Continue
+    /// watching reaches it after a relaunch (`bookmarks.rs`); gone with the entry's path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bookmark: Option<String>,
     /// Subtitle offsets by the track's key (the page's own key for it).
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub subtitle_offsets: HashMap<String, i64>,
@@ -106,6 +110,7 @@ impl Resume {
                 self.update(&k, |e| {
                     e.name = None;
                     e.path = None;
+                    e.bookmark = None;
                 });
             }
         }
@@ -117,11 +122,35 @@ impl Resume {
 
     /// Changes one video's entry and writes the file.
     pub fn update(&self, key: &str, change: impl FnOnce(&mut Entry)) -> Option<Entry> {
+        self.write(key, change, true)
+    }
+
+    /// Where a film went and its bookmark made again (`bookmarks.rs`): kept without moving the film
+    /// up the list, since the learner did nothing with it.
+    pub fn moved_quietly(&self, key: &str, path: &Path, bookmark: Option<String>) -> Option<Entry> {
+        // Only an entry the history still keeps.
+        self.get(key)?;
+        self.write(
+            key,
+            |e| {
+                e.name = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+                e.path = Some(path.to_path_buf());
+                if bookmark.is_some() {
+                    e.bookmark = bookmark;
+                }
+            },
+            false,
+        )
+    }
+
+    fn write(&self, key: &str, change: impl FnOnce(&mut Entry), bump: bool) -> Option<Entry> {
         let snapshot = {
             let mut entries = self.entries.lock().ok()?;
             let e = entries.entry(key.to_owned()).or_default();
             change(e);
-            e.updated = chrono::Utc::now().timestamp();
+            if bump {
+                e.updated = chrono::Utc::now().timestamp();
+            }
             let out = e.clone();
             if entries.len() > MAX_ENTRIES {
                 let mut by_age: Vec<(String, i64)> = entries
@@ -210,5 +239,41 @@ mod tests {
         assert!(e.watched);
         assert_eq!(e.position, 0.0);
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn a_bookmark_lives_and_goes_with_the_history_entry_and_a_move_keeps_the_order() {
+        let file =
+            std::env::temp_dir().join(format!("lexpad-resume-{}.json", uuid::Uuid::new_v4()));
+        let r = Resume::load(Some(file.clone()));
+        let a = key_for(Path::new("/x/A.mkv"), 1);
+        let b = key_for(Path::new("/x/B.mkv"), 2);
+        r.update(&a, |e| e.bookmark = Some("YQ==".into()));
+        r.save_position(&a, 600.0, 1200.0, Some(Path::new("/x/A.mkv")));
+        r.update(&b, |e| e.updated = 0);
+        r.save_position(&b, 600.0, 1200.0, Some(Path::new("/x/B.mkv")));
+        // Kept on disk, read back on the next run.
+        assert_eq!(
+            Resume::load(Some(file.clone()))
+                .get(&a)
+                .unwrap()
+                .bookmark
+                .as_deref(),
+            Some("YQ==")
+        );
+        // A film found elsewhere with a fresh bookmark does not jump up the list.
+        let first = r.recent(8)[0].0.clone();
+        r.moved_quietly(&a, Path::new("/y/A.mkv"), Some("Yg==".into()));
+        assert_eq!(r.recent(8)[0].0, first);
+        assert_eq!(
+            r.get(&a).unwrap().path.as_deref(),
+            Some(Path::new("/y/A.mkv"))
+        );
+        assert_eq!(r.get(&a).unwrap().bookmark.as_deref(), Some("Yg=="));
+        assert!(r.moved_quietly("not-kept", Path::new("/z"), None).is_none());
+        // Removed from the history: the bookmark goes with it.
+        r.forget_recent(Some(&a));
+        assert_eq!(r.get(&a).unwrap().bookmark, None);
+        let _ = std::fs::remove_file(&file);
     }
 }

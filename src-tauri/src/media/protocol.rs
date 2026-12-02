@@ -177,6 +177,19 @@ async fn file(state: &MediaState, sid: &str, req: &Request<Vec<u8>>) -> Response
 }
 
 async fn thumb(state: &MediaState, file_id: &str, name: &str) -> Response<Vec<u8>> {
+    // A Continue watching frame: the film's bookmark access (Mac App Store build) while it is read.
+    let path = state.files.path(file_id);
+    if let Some(p) = &path {
+        state.bookmarks.begin(p);
+    }
+    let out = thumb_frame(state, file_id, name).await;
+    if let Some(p) = &path {
+        state.bookmarks.end(p);
+    }
+    out
+}
+
+async fn thumb_frame(state: &MediaState, file_id: &str, name: &str) -> Response<Vec<u8>> {
     let Some(ms) = name
         .strip_suffix(".jpg")
         .and_then(|n| n.parse::<u64>().ok())

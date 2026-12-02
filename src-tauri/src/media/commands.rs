@@ -242,7 +242,31 @@ pub async fn media_open<R: Runtime>(
     at: Option<f64>,
     boost: Option<bool>,
 ) -> Result<PlaybackDto, String> {
-    let (path, file) = file_ref(&media, &file_id)?;
+    // A film from the history in the Mac App Store build: its bookmark's access is started before
+    // anything reads it, and ends with its session (`MediaState::close_session`) or here on failure.
+    let granted_path = media.files.path(&file_id);
+    if let Some(p) = &granted_path {
+        media.bookmarks.begin(p);
+    }
+    let out = open_film(app, &media, file_id, audio, audio_delay_ms, at, boost).await;
+    if out.is_err() {
+        if let Some(p) = &granted_path {
+            media.bookmarks.end(p);
+        }
+    }
+    out
+}
+
+async fn open_film<R: Runtime>(
+    app: AppHandle<R>,
+    media: &MediaState,
+    file_id: String,
+    audio: Option<usize>,
+    audio_delay_ms: Option<i64>,
+    at: Option<f64>,
+    boost: Option<bool>,
+) -> Result<PlaybackDto, String> {
+    let (path, file) = file_ref(media, &file_id)?;
     if file.kind != Kind::Video {
         return Err("no_video".into());
     }
@@ -250,6 +274,13 @@ pub async fn media_open<R: Runtime>(
     let tools = media.tools()?;
     let caps = tools::caps(&tools).await;
     let key = resume::key_for(&path, file.size);
+    // The Mac App Store build keeps a bookmark of the film with its history entry while it can read
+    // it (the learner's choice, or the bookmark's own access), so it opens again after a relaunch.
+    if media.prefs.get().remember_recent {
+        if let Some(b) = media.bookmarks.make(&path) {
+            media.resume.update(&key, |e| e.bookmark = Some(b));
+        }
+    }
     let saved = media.resume.get(&key).unwrap_or_default();
     let opts = Options {
         audio: audio.or(saved.audio),
@@ -647,8 +678,22 @@ pub fn media_recent(media: Media<'_>) -> Vec<RecentDto> {
         .recent(RECENT_MAX)
         .into_iter()
         .filter_map(|(key, e)| {
-            let path = e.path.clone()?;
-            let granted = media.files.grant(&path);
+            let mut path = e.path.clone()?;
+            // The Mac App Store build: the film is reached through its bookmark (found where it
+            // went, a stale one made again) and read inside a short access.
+            if let Some(kept) = e.bookmark.as_deref() {
+                if let Some(found) = media.bookmarks.learn(kept) {
+                    if found.path != path || found.refreshed.is_some() {
+                        media
+                            .resume
+                            .moved_quietly(&key, &found.path, found.refreshed.clone());
+                    }
+                    path = found.path;
+                }
+            }
+            let granted = media
+                .bookmarks
+                .with_access(&path, || media.files.grant(&path));
             let name = e.name.clone().unwrap_or_default();
             let parsed = series::parse(&name);
             let file_id = granted.map(|f| f.id);
@@ -673,11 +718,19 @@ pub fn media_recent(media: Media<'_>) -> Vec<RecentDto> {
 
 #[tauri::command]
 pub fn media_recent_remove(media: Media<'_>, key: String) {
+    if let Some(path) = media.resume.get(&key).and_then(|e| e.path) {
+        media.bookmarks.forget(&path);
+    }
     media.resume.forget_recent(Some(&key));
 }
 
 #[tauri::command]
 pub fn media_recent_clear(media: Media<'_>) {
+    for (_, e) in media.resume.recent(usize::MAX) {
+        if let Some(path) = e.path {
+            media.bookmarks.forget(&path);
+        }
+    }
     media.resume.forget_recent(None);
 }
 

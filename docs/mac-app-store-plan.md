@@ -116,6 +116,13 @@ One codebase. The Mac App Store build is `--features mas` plus the overlay
 - `com.apple.security.app-sandbox`: required (2.4.5(i)).
 - `com.apple.security.network.client`: the API and lexpad.app.
 - `com.apple.security.files.user-selected.read-only`: films and subtitles the learner opens.
+- `com.apple.security.files.bookmarks.app-scope` (owner-approved 2 Dec 2026): an app-scoped
+  security bookmark of each film the learner opened, kept with its Continue watching entry
+  (`media/bookmarks.rs`, `resume::Entry::bookmark`), so it opens again after a relaunch; its access
+  starts when the film opens and stops when it closes, a stale one is made again, and removing the
+  film from the history deletes it. No prompt. Review note (owner steps §5): "The bookmarks
+  entitlement lets Lexpad reopen a video the user chose with the Open panel from their history
+  after a relaunch."
 - `com.apple.security.files.downloads.read-write`: Settings → Import & export → Export writes
   the notebook's file to Downloads (`src/export.rs`, command `save_export`): a new file each
   time, numbered if the name is taken; nothing there is read or changed. The page then says
