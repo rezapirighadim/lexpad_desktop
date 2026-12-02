@@ -1,0 +1,2 @@
+import{i as e,r as t}from"./schema-BiuXopiy.js";async function n(t,n=Date.now()){await e(`pasteHandoff`,{text:r(t),at:new Date(n).toISOString()})}function r(e){return/[\n\r]/.test(e)?e.trim():e.split(/[,،]/u).map(e=>e.trim()).filter(e=>e!==``).join(`
+`)}async function i(n=Date.now()){let r=await t(`pasteHandoff`);if(r===null)return;await e(`pasteHandoff`,null);let i=Date.parse(r.at);return Number.isNaN(i)||n-i>12e4||n<i-12e4?void 0:r.text}export{i as n,n as t};
