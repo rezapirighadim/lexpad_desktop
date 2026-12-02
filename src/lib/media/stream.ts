@@ -23,6 +23,12 @@ import { media, type Playback, type Run } from './api.js';
 const AHEAD_S = 45;
 /** Seconds kept behind the playhead when the buffer must make room. */
 const BEHIND_S = 20;
+/**
+ * Seconds from the end inside which a failure of the picture's pipeline is the film ending, not a fault:
+ * the last pull of a converted stream (FFmpeg may exit with an error after writing everything), or a read
+ * past the file's end in direct play (owner, 2 Dec 2026).
+ */
+export const END_GRACE_S = 2;
 /** A seek this far past what is buffered, inside the run in flight, waits for it instead. */
 const WAIT_WINDOW_S = 8;
 /**
@@ -268,7 +274,15 @@ export class StreamPlayer {
       if (!res.ok) {
         const message = await res.text();
         // A late answer for a stream already replaced says nothing about this one.
-        if (token === this.runToken) this.events.onError?.(message);
+        if (token !== this.runToken) return;
+        // FFmpeg can exit with an error after it wrote the film to its end (a damaged last packet, a
+        // muxer's warning at the flush). Everything is here, so that is the end of the stream, never an
+        // error screen (owner, 2 Dec 2026: "Something went wrong" when a video simply ended).
+        if (this.reachedTheEnd()) {
+          this.endStream();
+          return;
+        }
+        this.events.onError?.(message);
         return;
       }
       const bytes = await res.arrayBuffer();
@@ -279,19 +293,31 @@ export class StreamPlayer {
         if (this.video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) this.jumpGap();
       }
       if (res.headers.get('X-Lexmedia-End') === '1') {
-        this.runEnded = true;
-        const d = this.playback?.duration;
-        // The run reached the end of the file: the stream is complete.
-        if (d !== undefined && d !== null && this.ms?.readyState === 'open' && !this.sb?.updating) {
-          try {
-            this.ms.endOfStream();
-          } catch {
-            /* another run will append more */
-          }
-        }
+        this.endStream();
         return;
       }
     }
+  }
+
+  /** The run reached the end of the file: the stream is complete. */
+  private endStream(): void {
+    this.runEnded = true;
+    const d = this.playback?.duration;
+    if (d !== undefined && d !== null && this.ms?.readyState === 'open' && !this.sb?.updating) {
+      try {
+        this.ms.endOfStream();
+      } catch {
+        /* another run will append more */
+      }
+    }
+  }
+
+  /** Whether the run in flight has buffered the film to within `END_GRACE_S` of its end. */
+  private reachedTheEnd(): boolean {
+    const duration = this.playback?.duration;
+    const end = this.bufferedEndOfRun();
+    if (duration === undefined || duration === null || end === undefined) return false;
+    return end >= duration + (this.playback?.timeOffset ?? 0) - END_GRACE_S;
   }
 
   private async append(bytes: ArrayBuffer, token: number): Promise<void> {

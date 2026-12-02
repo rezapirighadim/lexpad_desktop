@@ -134,6 +134,11 @@ impl MediaState {
 
     pub async fn probe(&self, file_id: &str) -> Result<(PathBuf, Arc<MediaInfo>), String> {
         let path = self.files.path(file_id).ok_or("unknown_file")?;
+        // A file deleted, moved or out of reach since it was granted is said as such, not as FFmpeg's
+        // failure to read it (the page drew "Something went wrong while preparing this video").
+        if !path.is_file() {
+            return Err(files::unreachable(&path).into());
+        }
         if let Some(info) = self.probes.lock().map_err(|_| "lock")?.get(file_id) {
             return Ok((path, info.clone()));
         }

@@ -174,7 +174,10 @@ pub struct PlaybackDto {
 
 fn file_ref(media: &MediaState, id: &str) -> Result<(PathBuf, FileRef), String> {
     let path = media.files.path(id).ok_or("unknown_file")?;
-    let f = media.files.grant(&path).ok_or("file_gone")?;
+    let f = media
+        .files
+        .grant(&path)
+        .ok_or_else(|| files::unreachable(&path).to_string())?;
     Ok((path, f))
 }
 

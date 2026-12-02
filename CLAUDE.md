@@ -249,7 +249,14 @@ page written by us (designed separately); this repository holds the engine.
 - **Files by id only.** The core grants what the learner dropped (Tauri's drag-drop event),
   chose (the dialog plugin, called from the core: no window has its commands) or opened with
   Lexpad, plus the videos and subtitles beside a granted video (episodes, matched subtitles).
-  A window gets opaque ids; no command takes a path.
+  A window gets opaque ids; no command takes a path. A granted file that is no longer there says
+  `file_gone`, one the system refuses `no_access` (`files::unreachable`; the Mac App Store sandbox
+  after a relaunch: the Mac App Store build keeps no security-scoped bookmarks yet, so a film outside
+  Downloads opened in an earlier run is out of reach), checked before FFmpeg is asked
+  (`MediaState::probe`), so the page shows "This file was moved or deleted" or "isn't allowed",
+  never "Something went wrong" (owner, 2 Dec 2026). A run that fails once the page has the film to
+  within `END_GRACE_S` of its end is the end of the stream (`src/lib/media/stream.ts`, as the
+  front's copy).
 - **Subtitles are ours** (`media/subs/`): SRT, WebVTT, ASS/SSA (basic styling kept), mov_text
   through FFmpeg; embedded tracks are copied as raw bytes so old encodings reach the detector
   (chardetng, then encoding_rs); a Persian Windows-1256 track's Arabic yeh/kaf are written as
