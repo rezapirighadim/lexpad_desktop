@@ -1,1 +1,0 @@
-import{r as e}from"./rolldown-runtime-hePW80VL.js";import{S as t}from"./react-DN2VYfXu.js";import{Fn as n}from"./session-BH_sIjZt.js";var r=e(t(),1);function i(){let e=n(e=>e.appPolishV2),t=n(e=>e.ensure);return(0,r.useEffect)(()=>{t()},[t]),e}export{i as t};
