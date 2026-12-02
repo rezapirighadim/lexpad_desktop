@@ -1,1 +1,0 @@
-import{o as e}from"./i18n-DNW2LWGf.js";function t(t){return new Intl.NumberFormat(e()).format(t)}export{t};
