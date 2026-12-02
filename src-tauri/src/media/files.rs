@@ -129,6 +129,17 @@ fn new_id() -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// Why a file the page knows can no longer be read, as the page's word: `no_access` when the system
+/// refuses it (the Mac App Store sandbox after a relaunch, a file in a folder this app was never given),
+/// else `file_gone` (deleted or moved). The page draws "isn't allowed to open this file" or "This file
+/// was moved or deleted" from it, never "something went wrong" (owner, 2 Dec 2026).
+pub fn unreachable(path: &Path) -> &'static str {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => "no_access",
+        _ => "file_gone",
+    }
+}
+
 impl Files {
     /// Grants one file (the same path keeps its id) and describes it.
     pub fn grant(&self, path: &Path) -> Option<FileRef> {
@@ -304,6 +315,35 @@ fn media_in(dir: &Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_file_that_went_away_is_gone_not_a_failure() {
+        let dir = std::env::temp_dir().join(format!("lexpad-gone-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let film = dir.join("film.mp4");
+        std::fs::write(&film, b"x").unwrap();
+        std::fs::remove_file(&film).unwrap();
+        assert_eq!(unreachable(&film), "file_gone");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_the_system_refuses_is_no_access() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("lexpad-locked-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let film = dir.join("film.mp4");
+        std::fs::write(&film, b"x").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads through a closed folder; the rule is only checked where the system refuses.
+        if std::fs::metadata(&film).is_err() {
+            assert_eq!(unreachable(&film), "no_access");
+        }
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]
