@@ -106,6 +106,7 @@ mod system {
     };
 
     /// The thread that holds the state: `true` holds the display on, `false` lets go.
+    #[derive(Default)]
     pub struct Display {
         tx: Option<Sender<bool>>,
     }
@@ -145,12 +146,6 @@ mod system {
             if let Some(tx) = self.thread() {
                 let _ = tx.send(false);
             }
-        }
-    }
-
-    impl Default for Display {
-        fn default() -> Self {
-            Self { tx: None }
         }
     }
 }
