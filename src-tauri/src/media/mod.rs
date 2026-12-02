@@ -13,6 +13,7 @@
 //! - `default_player`: "Use Lexpad for video files", only when asked.
 //! - `commands`: what a window may ask (typed in `src/lib/media/api.ts`).
 
+pub mod bookmarks;
 pub mod commands;
 pub mod default_player;
 pub mod extract;
@@ -66,6 +67,8 @@ pub struct MediaState {
     pub resume: Resume,
     pub prefs: prefs::PrefsFile,
     pub thumbs: thumbs::Thumbs,
+    /// The Mac App Store build's security-scoped bookmarks of the films in the history.
+    pub bookmarks: bookmarks::AppBookmarks,
     tools: Mutex<Option<Tools>>,
     probes: Mutex<HashMap<String, Arc<MediaInfo>>>,
     sessions: Mutex<Vec<Arc<Session>>>,
@@ -85,6 +88,7 @@ impl MediaState {
             resume: Resume::load(data_dir.as_ref().map(|d| d.join("media-resume.json"))),
             prefs: prefs::PrefsFile::load(data_dir.as_ref().map(|d| d.join("media-settings.json"))),
             thumbs: thumbs::Thumbs::default(),
+            bookmarks: bookmarks::for_this_build(),
             tools: Mutex::new(None),
             probes: Mutex::new(HashMap::new()),
             sessions: Mutex::new(Vec::new()),
@@ -118,6 +122,7 @@ impl MediaState {
             while list.len() >= MAX_SESSIONS {
                 let old = list.remove(0);
                 old.stop();
+                self.bookmarks.end(&old.path);
             }
             list.push(s);
         }
@@ -128,6 +133,8 @@ impl MediaState {
             if let Some(i) = list.iter().position(|s| s.id == id) {
                 let s = list.remove(i);
                 s.stop();
+                // The film's sandbox access (a bookmark's) ends with its session.
+                self.bookmarks.end(&s.path);
             }
         }
     }

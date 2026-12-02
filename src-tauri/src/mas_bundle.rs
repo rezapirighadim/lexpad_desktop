@@ -117,6 +117,7 @@ mod tests {
                 "com.apple.security.app-sandbox",
                 "com.apple.security.network.client",
                 "com.apple.security.files.user-selected.read-only",
+                "com.apple.security.files.bookmarks.app-scope",
                 "com.apple.security.files.downloads.read-write",
                 AUDIO_INPUT,
                 "com.apple.application-identifier",

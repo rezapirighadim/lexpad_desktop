@@ -159,6 +159,7 @@ Select a word in Safari or TextEdit and press Command-Shift-L, or right-click it
 
 LEXPAD PLAYER
 Window > Player, or File > Open Video… (Command-O). Choose a video file; a subtitle file with the same name next to it (Film.mkv and Film.srt) opens with it. Click any word in a subtitle to save it. The bundled FFmpeg (LGPL) runs inside the app's sandbox and only reads the files you open.
+The bookmarks entitlement lets Lexpad reopen a video the user chose with the Open panel from their history after a relaunch.
 
 IN-APP PURCHASES
 The same auto-renewable subscriptions as the iPhone app (Universal Purchase), group "Lexpad Pro": pro_monthly (4.99 USD a month) and pro_yearly (29.99 USD a year; new subscribers may get the introductory first-year price 20.99 USD). To reach the paywall: Settings > Plan > Get Lexpad Pro. The sheet shows the price, the period and auto-renewal, with Restore purchases, Terms and Privacy. Restore purchases is also on Settings > Plan. Pro is sold in the Mac app only through Apple's in-app purchase.

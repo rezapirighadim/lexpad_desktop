@@ -95,6 +95,7 @@ scripts/icon-check.ps1           CI: the exe's icon layers, the shortcuts, and w
 docs/windows-manual-test.md      the Windows checklist, since Windows cannot run here
 src-tauri/src/media/             the video player's media engine (see "The video player's engine" below)
 src-tauri/src/media/commands.rs  the player's commands (typed for the page in src/lib/media/api.ts)
+src-tauri/src/media/bookmarks.rs the Mac App Store build's security-scoped bookmarks for Continue watching (tested)
 src-tauri/src/word_queue.rs      words saved before they can reach the account (signed out, offline), sent after sign-in (tested)
 src-tauri/src/player_dev.rs      the engine's development page's window, only with `--features player-dev` (never shipped)
 src/lib/media/                   the page side: api.ts (typed commands), stream.ts (MSE), cues.ts (subtitle timing, tested)
@@ -251,13 +252,23 @@ page written by us (designed separately); this repository holds the engine.
   chose (the dialog plugin, called from the core: no window has its commands) or opened with
   Lexpad, plus the videos and subtitles beside a granted video (episodes, matched subtitles).
   A window gets opaque ids; no command takes a path. A granted file that is no longer there says
-  `file_gone`, one the system refuses `no_access` (`files::unreachable`; the Mac App Store sandbox
-  after a relaunch: the Mac App Store build keeps no security-scoped bookmarks yet, so a film outside
-  Downloads opened in an earlier run is out of reach), checked before FFmpeg is asked
+  `file_gone`, one the system refuses `no_access` (`files::unreachable`), checked before FFmpeg is asked
   (`MediaState::probe`), so the page shows "This file was moved or deleted" or "isn't allowed",
   never "Something went wrong" (owner, 2 Dec 2026). A run that fails once the page has the film to
   within `END_GRACE_S` of its end is the end of the stream (`src/lib/media/stream.ts`, as the
   front's copy).
+- **Continue watching after a relaunch in the Mac App Store build** (`media/bookmarks.rs`,
+  owner-approved 2 Dec 2026; entitlement `com.apple.security.files.bookmarks.app-scope`, MAS only).
+  The sandbox reads a film only while the learner's choice is alive, so each film opened (Open
+  panel, drop, Open With) gets an app-scoped security bookmark kept with its history entry
+  (`resume::Entry::bookmark`, base64; only while "Remember recent files" is on). Listing Continue
+  watching resolves it (a moved film is found, `Resume::moved_quietly`, which keeps the order; a stale
+  one is made again) and reads the file inside a short access; `media_open` starts the access
+  (counted) and the session's close ends it (`MediaState::close_session`, and on a failed open);
+  a Continue watching frame reads inside its own access (`protocol::thumb`). Removing a film from
+  the history (or clearing it) deletes its bookmark. The dmg and Windows keep none (`config::MAS`).
+  Nothing asks the learner anything. `bookmarks::tests` holds the rules with a fake system and
+  checks the real NSURL bookmarks headless (a moved film found, a deleted one gone).
 - **Subtitles are ours** (`media/subs/`): SRT, WebVTT, ASS/SSA (basic styling kept), mov_text
   through FFmpeg; embedded tracks are copied as raw bytes so old encodings reach the detector
   (chardetng, then encoding_rs); a Persian Windows-1256 track's Arabic yeh/kaf are written as
