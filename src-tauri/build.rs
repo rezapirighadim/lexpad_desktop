@@ -123,6 +123,8 @@ fn main() {
             // The Player's line tools (line_tools.rs, app_menu.rs).
             "player_open_privacy",
             "player_menu_state",
+            // Keep the display on while a podcast or a film plays (screen_awake.rs).
+            "screen_awake",
         ]),
     ))
     .expect("failed to run tauri-build");

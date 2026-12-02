@@ -15,6 +15,7 @@
     "core:window:allow-set-title",
     "allow-api-fetch",
     "allow-main-signed-in",
+    "allow-screen-awake",
     "allow-connect",
     "allow-cancel-connect",
     "allow-open-in-browser",

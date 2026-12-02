@@ -8,6 +8,7 @@
     "core:event:allow-unlisten",
     "allow-api-fetch",
     "allow-main-signed-in",
+    "allow-screen-awake",
     "allow-main-take-pending",
     "allow-main-take-arrival",
     "allow-main-take-drop",

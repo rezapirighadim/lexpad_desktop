@@ -47,6 +47,7 @@ mod player_window;
 mod popup;
 mod proxy;
 mod release;
+mod screen_awake;
 mod services_live;
 #[cfg(target_os = "macos")]
 mod services_macos;
@@ -666,6 +667,7 @@ pub fn run() {
             app.manage(Arc::new(media::MediaState::new(
                 (!smoke).then(|| app.path().app_data_dir().ok()).flatten(),
             )));
+            app.manage(screen_awake::ScreenAwake::default());
             app.manage(word_queue::WordQueue::load(
                 (!smoke)
                     .then(|| app.path().app_data_dir().ok())
@@ -910,6 +912,7 @@ pub fn run() {
             app_menu::set_open_at,
             app_menu::open_at,
             app_menu::open_window,
+            screen_awake::screen_awake,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lexpad")
@@ -919,6 +922,10 @@ pub fn run() {
                 if code.is_none() {
                     api.prevent_exit();
                 } else if !EXITING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    // The display may sleep again (the system also lets go as the app ends).
+                    if let Some(awake) = app.try_state::<screen_awake::ScreenAwake>() {
+                        awake.release_on_exit();
+                    }
                     main_window::remember(app);
                     player_window::remember(app);
                     // The Player's page closes first, so the minutes watched

@@ -89,6 +89,7 @@ scripts/installer_art.py         the installers' pictures from the same mark (`p
                                  size and icon places are read from tauri.macos.conf.json `bundle.macOS.dmg`),
                                  nsis-header.bmp 150x57, nsis-sidebar.bmp 164x314, wix-banner.bmp 493x58,
                                  wix-dialog.bmp 493x312 (24-bit BMP), wired in tauri.conf.json / tauri.macos.conf.json
+src-tauri/src/screen_awake.rs    `screen_awake(on)`: the display stays on while a podcast or film plays (macOS IOPM assertion, Windows SetThreadExecutionState on its own thread; tested)
 src-tauri/src/window_visible.rs  Windows: `lexpad:window-visible {visible}` to Lexpad's window and the Player on minimise and restore (tested)
 scripts/icon-check.ps1           CI: the exe's icon layers, the shortcuts, and what Explorer draws at each size
 docs/windows-manual-test.md      the Windows checklist, since Windows cannot run here
