@@ -119,7 +119,7 @@ Lexpad is free to use, with 10 AI cards a day (300 a month). Lexpad Pro adds:
 • Lex, the AI tutor that knows your newest words: 50 messages in any 24 hours (600 a month).
 • Words worth keeping: paste a text and AI picks out the expressions worth learning (10 texts a day).
 • Say it and Use it in a sentence, voice input, and as many notebooks as you like.
-New accounts start on Free. Pro yearly has a one-week free trial through the App Store.
+New accounts start on Free.
 
 Lexpad Pro is an auto-renewing subscription, monthly or yearly. The price is shown in the app before you buy. Payment is charged to your Apple Account when you confirm the purchase. The subscription renews automatically unless it is cancelled at least 24 hours before the end of the current period, and your account is charged for the renewal within 24 hours before the period ends. You can manage or cancel it in the App Store: click your name, then Account Settings, then Subscriptions.
 
@@ -163,7 +163,7 @@ The bookmarks entitlement lets Lexpad reopen a video the user chose with the Ope
 
 IN-APP PURCHASES
 The same auto-renewable subscriptions as the iPhone app (Universal Purchase), group "Lexpad Pro": pro_monthly (4.99 USD a month) and pro_yearly (29.99 USD a year; new subscribers may get the introductory first-year price 20.99 USD). To reach the paywall: Settings > Plan > Get Lexpad Pro. The sheet shows the price, the period and auto-renewal, with Restore purchases, Terms and Privacy. Restore purchases is also on Settings > Plan. Pro is sold in the Mac app only through Apple's in-app purchase.
-New accounts start on Free. Pro yearly has a one-week free trial through the App Store.
+New accounts start on Free.
 
 The demo account is on the Free plan, so Lexpad Pro can be bought.
 ```
