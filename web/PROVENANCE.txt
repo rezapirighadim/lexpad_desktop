@@ -1,7 +1,7 @@
 The Lexpad web app, built for the desktop app's main window by scripts/build-web.sh.
 Do not edit; build again.
 
-lexpad_front commit: a3247e81c7c0e55fe5f99ef10394b3ac08eb6f17
+lexpad_front commit: 40f07f1af6b92fa26517b748ae6ac551258134e2
 branch: HEAD
-built: 2026-12-02T17:44:09Z
+built: 2026-12-02T18:42:09Z
 target: LEXPAD_TARGET=native, no error reporting
