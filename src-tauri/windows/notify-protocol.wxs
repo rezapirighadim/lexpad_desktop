@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The MSI's lexpad:// address for clicked notifications: Windows starts
+  Lexpad.exe with lexpad://notify/?path=… and the running copy opens that
+  place (src-tauri/src/notify/windows.rs). The NSIS installer writes the same
+  keys in windows/media-open-with.nsh; the MSIX declares windows.protocol.
+  HKMU: the machine's classes for a per-machine install, the user's
+  otherwise, the same scope as the rest of the MSI. Removed with the product.
+  Hooked in by tauri.conf.json, bundle.windows.wix.fragmentPaths and
+  componentRefs.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="LexpadNotifyProtocol" Guid="*">
+        <RegistryKey Root="HKMU" Key="Software\Classes\lexpad">
+          <RegistryValue Type="string" Value="URL:Lexpad" KeyPath="yes"/>
+          <RegistryValue Name="URL Protocol" Type="string" Value=""/>
+          <RegistryValue Key="DefaultIcon" Type="string" Value="[!Path],0"/>
+          <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[!Path]&quot; &quot;%1&quot;"/>
+        </RegistryKey>
+      </Component>
+    </DirectoryRef>
+  </Fragment>
+</Wix>

@@ -88,8 +88,8 @@
       "wix": {
         "bannerPath": "installer/wix-banner.bmp",
         "dialogImagePath": "installer/wix-dialog.bmp",
-        "fragmentPaths": ["windows/player-shortcut.wxs"],
-        "componentRefs": ["LexpadPlayerShortcut"]
+        "fragmentPaths": ["windows/player-shortcut.wxs", "windows/notify-protocol.wxs"],
+        "componentRefs": ["LexpadPlayerShortcut", "LexpadNotifyProtocol"]
       }
     },
     "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],

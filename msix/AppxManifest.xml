@@ -18,6 +18,8 @@
   - internetClient: it talks to api.lexpad.app.
   - windows.startupTask: "Start Lexpad when I log in" (src-tauri/src/msix.rs).
     Off until the learner turns it on; they can turn it off in Windows.
+  - windows.protocol lexpad: a click on one of Lexpad's notifications starts
+    Lexpad with lexpad://notify/?path=… (src-tauri/src/notify/windows.rs).
   - One app entry only: the Microsoft Store does not take a package that
     defines more than one (WACK "Application count", 27 Oct 2026). So the
     Store's Lexpad has no "Lexpad Player" tile of its own, as the installer
@@ -70,6 +72,14 @@
         <uap5:Extension Category="windows.startupTask" Executable="Lexpad.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:StartupTask TaskId="LexpadStartup" Enabled="false" DisplayName="Lexpad" />
         </uap5:Extension>
+        <!-- lexpad://notify/?path=…: a clicked notification opens its own place
+             (src-tauri/src/notify/windows.rs). A full-trust app is started
+             with the address as its argument; the running copy takes it. -->
+        <uap:Extension Category="windows.protocol" Executable="Lexpad.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap:Protocol Name="lexpad">
+            <uap:DisplayName>Lexpad</uap:DisplayName>
+          </uap:Protocol>
+        </uap:Extension>
         <!-- "Open with Lexpad" (Video): listed under Open with, never made the default. -->
         <uap:Extension Category="windows.fileTypeAssociation">
           <uap:FileTypeAssociation Name="lexpadvideo">
