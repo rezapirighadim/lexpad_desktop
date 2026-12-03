@@ -70,7 +70,10 @@ src-tauri/src/msix.rs            Windows, the Store's package only: start on log
 src-tauri/src/release.rs         the newest desktop versions from lexpad.app/version.json, for the window's update line (tested)
 msix/                            the Microsoft Store's MSIX: AppxManifest.xml (Partner Center identity) and Assets/ (icons.py)
 scripts/msix.ps1, msix-smoke.ps1 CI: pack the unsigned .msix; install a test-signed copy and check it (README, "Microsoft Store")
-src-tauri/src/notify/            notifications: the reminder plan, the inbox poll and its rules (tested), macos.rs, windows.rs
+src-tauri/src/notify/            notifications: the reminder plan and its yield, the inbox poll and its rules, the film note (film.rs, title.rs) (tested), macos.rs, windows.rs
+src-tauri/src/signals.rs         the server's message signals (GET /me/message-signals): phone yield, desktop-only, review ask, ladder (tested)
+src-tauri/src/review.rs          the store's own rating dialog: StoreKit (MAS), RequestRateAndReviewAppAsync (MS Store), server-gated (tested)
+src-tauri/windows/notify-protocol.wxs  the MSI's lexpad:// registration for clicked toasts (the setup's is in media-open-with.nsh)
 web/                             the web app built for the window by scripts/build-web.sh (committed; never edit; PROVENANCE.txt)
 src-tauri/Info.plist             LSUIElement (no Dock icon) and the NSServices entry
 src-tauri/src/e2e.rs             the local end-to-end test (ignored by default), with scripts/e2e-local.sh
@@ -180,14 +183,32 @@ scripts/mas-asc-listing.py       the macOS version, listing text and review deta
   window stays as the fallback for a signed-out app and the first run, and for someone who
   prefers the browser; tray "Settings…" opens the window's page when signed in.
 - **Notifications** (`notify/`): the daily reminder's plan is the web app's own
-  (`sync/reminder.ts`, real counts only), handed to the core (`schedule_reminders`) and to the
-  system (UNUserNotificationCenter / scheduled toasts) so it arrives with the window shut. The
-  server's messages (gifts, announcements) cannot come through Firebase here, so the core reads
-  the inbox (`GET /notifications`) at start and every 30 minutes and pops up only what `pick`
-  lets through (see its doc: unread, fresh, not come-back, product news only when allowed, a
-  note about the plan only when its row says `popUp`, not already popped elsewhere when the API
-  says so). A click opens the window on the row's `tapPath` (else its old `link`, else Today),
-  only when it is a plain in-app path (`click_path`); a message's own button that opens an
+  (`sync/reminder.ts`, real counts only), handed to the core (`schedule_reminders`), kept in
+  `settings.json` (`reminderPlan`) and given to the system (UNUserNotificationCenter / scheduled
+  toasts) so it arrives with the window shut. While a phone of the account takes the server's
+  reminders (`GET /me/message-signals`, `signals.rs`, `phoneTakesReminders`, read at start,
+  every 6 h and 10 minutes before each reminder fires) the daily reminder (ids 1–3) and the
+  streak nudge (8) are left out here (`notify::effective`) and come back when it stops; no
+  answer keeps the plan. The server's messages (gifts, announcements, come-back notes) cannot
+  come through Firebase here, so the core reads the inbox (`GET /notifications`) at start and
+  every 30 minutes and pops up only what `pick` lets through (see its doc: unread, fresh,
+  product news only when allowed, a note about the plan only when its row says `popUp`, a
+  come-back note only when desktop is the account's only install (`desktopOnly`) and its row
+  says `popUp`, nothing but account notes in the quiet hours 21:30–08:30, not already popped
+  elsewhere). A click opens the notification's own place (`open_click`): Lexpad's window on the
+  row's `tapPath` (else its old `link`, else Today), only when it is a plain in-app path
+  (`click_path`), or the Player on a film (`/player/continue/<resume key>`), and sends the row's
+  `sid` to `POST /push/opened`. Windows toasts are protocol activations
+  (`lexpad://notify/?path=…&sid=…`, registered by the setup, the MSI and the MSIX; a copy without
+  the registration keeps the old toast); the address reaches the running copy through the
+  single-instance hand-over (`click_in_args`). "N minutes left in {film}" (`notify/film.rs`) is
+  planned in the core from Continue watching (once a week, twice per film ever, never in the
+  quiet hours, words counted per film in `media-resume.json`), its title from `notify/title.rs`,
+  the Rust copy of `videoTitle.ts` (shared cases in `fixtures/video-titles.json`). A moved film
+  opens Player home with `player:film-missing` / `player_take_film_missing`. The store's own
+  rating dialog (`review_request`, `review.rs`) opens only in the Mac App Store build (StoreKit)
+  and the Microsoft Store build (`RequestRateAndReviewAppAsync`), when the server says
+  `reviewAsk.eligible`, after `POST /me/review-asks`. A message's own button that opens an
   address goes through `window.open`, so `on_new_window` hands it to the system browser.
 - **A newer version is said on Today** (`release.rs`, command `latest_release`, front
   `lib/updates.ts`): the updater is off, so the window asks the core about once a day, after a
