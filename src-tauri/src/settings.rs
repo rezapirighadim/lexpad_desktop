@@ -86,6 +86,12 @@ pub struct Settings {
     /// The shortcut card's hint when a video app is in front: when each
     /// app's showed, and how many in all (`video_hint`).
     pub video_hint: crate::video_hint::VideoHint,
+    /// The last reminder plan Lexpad's window handed over (`schedule_reminders`),
+    /// kept so the core can hand it to the system again when the phone stops
+    /// ringing for this computer (`notify::effective`), also after a restart.
+    pub reminder_plan: Vec<crate::notify::Notice>,
+    /// The "minutes left in {film}" note: planned, fired, per film (`notify::film`).
+    pub film_note: crate::notify::film::FilmMemory,
 }
 
 fn on() -> bool {
@@ -273,6 +279,8 @@ impl Default for Settings {
             tray_hint_shown: false,
             phone_used_by: None,
             video_hint: Default::default(),
+            reminder_plan: Vec::new(),
+            film_note: Default::default(),
         }
     }
 }

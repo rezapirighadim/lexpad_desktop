@@ -1167,25 +1167,45 @@ pub async fn set_notifications(
     let access = tauri::async_runtime::spawn_blocking(notify::request)
         .await
         .unwrap_or(notify::Access::Unsupported);
+    if access == notify::Access::Granted {
+        // The kept plan goes back to the system, and the film note is planned.
+        notify::apply_reminders(&app).await;
+        notify::wake_planner();
+    }
     let _ = app.emit("settings:changed", ());
     Ok(access)
 }
 
 /// The reminder plan Lexpad's window worked out (`sync/reminder.ts`), for
-/// the system to deliver; null cancels it. Answers what the web app's
-/// `ReminderStatus` means: scheduled, off, denied or unsupported.
+/// the system to deliver; null cancels it. The core keeps it, so the daily
+/// reminder and the streak nudge can step aside while a phone rings for the
+/// account and come back after (`notify::effective`). Answers what the web
+/// app's `ReminderStatus` means: scheduled, off, denied or unsupported.
 #[tauri::command]
 pub async fn schedule_reminders(
+    app: AppHandle,
     state: State<'_, AppState>,
     plan: Option<Vec<notify::Notice>>,
 ) -> Result<&'static str, String> {
     let on = state.settings.lock().map_err(|_| "lock")?.notifications;
     let Some(plan) = plan else {
-        tauri::async_runtime::spawn_blocking(notify::silence)
+        state
+            .update_settings(|s| s.reminder_plan.clear())
+            .map_err(|_| err(Failure::Error))?;
+        tauri::async_runtime::spawn_blocking(|| notify::replace_reminders(&[]))
             .await
             .map_err(|_| err(Failure::Error))?;
         return Ok("off");
     };
+    // Kept even while silenced: on again, the plan is there.
+    let kept: Vec<notify::Notice> = plan
+        .into_iter()
+        .filter(|n| notify::REMINDER_IDS.contains(&n.id))
+        .take(notify::REMINDER_IDS.count())
+        .collect();
+    state
+        .update_settings(|s| s.reminder_plan = kept)
+        .map_err(|_| err(Failure::Error))?;
     if !on {
         // Silenced on this computer: nothing is held here.
         tauri::async_runtime::spawn_blocking(notify::silence)
@@ -1193,17 +1213,44 @@ pub async fn schedule_reminders(
             .map_err(|_| err(Failure::Error))?;
         return Ok("unsupported");
     }
-    let planned = notify::plan(&plan, chrono::Utc::now());
-    tauri::async_runtime::spawn_blocking(move || match notify::request() {
-        notify::Access::Granted => {
-            notify::replace_reminders(&planned);
-            "scheduled"
-        }
-        notify::Access::Denied => "denied",
-        _ => "unsupported",
-    })
-    .await
-    .map_err(|_| err(Failure::Error))
+    let status = notify::apply_reminders(&app).await;
+    // The planner reads the phone signal again before these fire, and plans
+    // the film note around the new reminder days.
+    notify::wake_planner();
+    Ok(status)
+}
+
+/// The server's message signals for this account (`signals.rs`): the
+/// ladder's cards and whether a review may be asked, for the window. Read
+/// again when older than `max_age_s` (default: the planner's 6 hours).
+/// Signed out: null.
+#[tauri::command]
+pub async fn message_signals(
+    state: State<'_, AppState>,
+    max_age_s: Option<u64>,
+) -> Result<Option<crate::signals::Signals>, String> {
+    let max = max_age_s
+        .map(std::time::Duration::from_secs)
+        .unwrap_or(crate::signals::EVERY);
+    Ok(crate::signals::fresh(&state, max).await)
+}
+
+/// The store's own rating dialog, when the server allows an ask on this
+/// build's surface (`review.rs`). `kind`: the moment (contract §4).
+#[tauri::command]
+pub async fn review_request(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    kind: String,
+) -> Result<crate::review::Answer, String> {
+    Ok(crate::review::request(&app, &state, &kind).await)
+}
+
+/// The film a clicked "minutes left" note named, when it was not where it
+/// was and the Player was not listening yet (`notify::FILM_MISSING_EVENT`).
+#[tauri::command]
+pub fn player_take_film_missing() -> Option<crate::media::MissingFilm> {
+    notify::take_film_missing()
 }
 
 /// The system's notification settings for this app.
@@ -1373,6 +1420,27 @@ mod tests {
 /// another language.
 #[tauri::command]
 pub async fn words_save(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    queue: State<'_, WordQueue>,
+    media: State<'_, std::sync::Arc<crate::media::MediaState>>,
+    word: NewWord,
+) -> Result<Saved, String> {
+    // The film playing now, read before the save: a word kept (sent or
+    // waiting) counts for it in the "minutes left" note (`notify::film`).
+    let playing = word
+        .from
+        .is_some()
+        .then(|| crate::media::playing_key(&media))
+        .flatten();
+    let saved = save_word(app, state, queue, word).await;
+    if let (Ok(_), Some(key)) = (&saved, playing) {
+        media.resume.count_word(&key);
+    }
+    saved
+}
+
+async fn save_word(
     app: AppHandle,
     state: State<'_, AppState>,
     queue: State<'_, WordQueue>,

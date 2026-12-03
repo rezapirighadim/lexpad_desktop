@@ -129,6 +129,9 @@ func run(_ name: String, _ options: [String: Any]) async throws -> Any {
         return NSNull()
     case "appTransactionId":
         return try await appTransactionId()
+    case "requestReview":
+        await requestReview()
+        return ["asked": true]
     default:
         throw StoreFailure(code: "failed", message: "Unknown store method.", detail: name)
     }
@@ -330,6 +333,17 @@ func sync() async throws {
 // MARK: - Who is buying
 
 /// An App Store id for this Apple Account, for the server to sign the
+/// Asks the system to show its rating dialog (src-tauri/src/review.rs, only
+/// when the server says this account may be asked). macOS decides whether the
+/// dialog appears (at most three times a year per app) and says nothing back,
+/// so the answer is only that it was asked. AppStore.requestReview(in:) wants
+/// a view controller, which Tauri's windows do not have; this one draws over
+/// the key window.
+@MainActor
+func requestReview() {
+    SKStoreReviewController.requestReview()
+}
+
 /// introductory-offer eligibility with: the cached app transaction, then a
 /// refresh (may show the Apple Account sheet; only from a buy click), then
 /// any verified transaction. Needs macOS 13 (AppTransaction).

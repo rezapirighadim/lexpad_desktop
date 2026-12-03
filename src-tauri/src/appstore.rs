@@ -230,6 +230,22 @@ store_command!(store_sync);
 store_command!(store_manage_subscriptions);
 store_command!(store_app_transaction_id);
 
+/// Asks StoreKit for the system's rating dialog (`review.rs` decides when).
+/// macOS answers nothing about what it showed.
+pub async fn request_review() -> Result<(), Value> {
+    #[cfg(all(feature = "mas", target_os = "macos"))]
+    {
+        bridge::call("requestReview", &json!({})).await.map(|_| ())
+    }
+    #[cfg(not(all(feature = "mas", target_os = "macos")))]
+    {
+        Err(failure(
+            "unavailable",
+            "This copy of Lexpad is not from the App Store.",
+        ))
+    }
+}
+
 /// The transactions that arrived before the window listened, handed over once.
 #[tauri::command]
 pub async fn store_take_transactions(options: Option<Value>) -> Result<Value, Value> {

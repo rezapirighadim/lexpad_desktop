@@ -47,11 +47,13 @@ mod player_window;
 mod popup;
 mod proxy;
 mod release;
+mod review;
 mod screen_awake;
 mod services_live;
 #[cfg(target_os = "macos")]
 mod services_macos;
 mod settings;
+mod signals;
 #[cfg(target_os = "macos")]
 mod signin_macos;
 #[cfg(all(feature = "mas", target_os = "macos"))]
@@ -377,7 +379,10 @@ fn decide_first_window(app: &AppHandle) {
         // is handled: a video that arrived meanwhile is the only window.
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
-            if !MEDIA_OPENED.load(std::sync::atomic::Ordering::SeqCst) {
+            // A video, or a clicked notification, opened its own window.
+            if !MEDIA_OPENED.load(std::sync::atomic::Ordering::SeqCst)
+                && !notify::CLICKED.load(std::sync::atomic::Ordering::SeqCst)
+            {
                 open_first(&handle, first);
             }
         });
@@ -542,6 +547,12 @@ pub fn run() {
                 quit(app);
                 return;
             }
+            // A clicked toast (Windows) starts a second Lexpad with its
+            // address (`lexpad://notify/…`); it hands it here and quits.
+            if let Some(click) = notify::click_in_args(&args) {
+                notify::open_click(app, click);
+                return;
+            }
             // "Open with Lexpad" on Windows starts a second Lexpad with the
             // file; it hands the file here and quits.
             if open_media(app, &media::files_in_args(&args), player_window::Door::File) {
@@ -682,6 +693,7 @@ pub fn run() {
                 notebooks: Mutex::new(Vec::new()),
                 connect_cancel: Mutex::new(None),
                 scheme_wait: Arc::new(auth::SchemeWait::new(pending_store(smoke))),
+                signals: signals::Cache::default(),
             });
             #[cfg(target_os = "macos")]
             {
@@ -738,6 +750,15 @@ pub fn run() {
                 let app = handle.clone();
                 handle.listen_any("session:changed", move |_| {
                     tauri::async_runtime::spawn(everywhere::sync_tray(app.clone()));
+                    // Another account's signals are never this one's.
+                    if let Some(state) = app.try_state::<AppState>() {
+                        state.signals.clear();
+                    }
+                    let again = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        notify::apply_reminders(&again).await;
+                    });
+                    notify::wake_planner();
                 });
             }
             // Only when the learner turned it on (never on a first run: no
@@ -752,6 +773,11 @@ pub fn run() {
             services_macos::register(&handle);
             notify::init(&handle);
             notify::start(&handle);
+            // Started by a clicked toast (Windows): its place, and no other
+            // first window.
+            if let Some(click) = notify::click_in_args(&std::env::args().collect::<Vec<_>>()) {
+                notify::open_click(&handle, click);
+            }
             // Apple's in-app purchase: renewals and unfinished purchases, from
             // the start (the Mac App Store build; nothing elsewhere).
             appstore::start(&handle);
@@ -860,6 +886,9 @@ pub fn run() {
             commands::desktop_settings,
             commands::set_notifications,
             commands::schedule_reminders,
+            commands::message_signals,
+            commands::review_request,
+            commands::player_take_film_missing,
             commands::open_notification_settings,
             commands::latest_release,
             export::save_export,

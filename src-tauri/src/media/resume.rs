@@ -45,6 +45,14 @@ pub struct Entry {
     /// Subtitle offsets by the track's key (the page's own key for it).
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub subtitle_offsets: HashMap<String, i64>,
+    /// Words saved from the Player on this computer while this video played,
+    /// for the "minutes left" note (`notify::film`): "You saved 12 words from it."
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub words: u32,
+}
+
+fn is_zero_u32(n: &u32) -> bool {
+    *n == 0
 }
 
 fn is_zero(n: &i64) -> bool {
@@ -177,6 +185,13 @@ impl Resume {
         Some(snapshot.0)
     }
 
+    /// A word was saved from the Player while this video played. The history's
+    /// order is left as it is: the learner's watching moves it, not a word.
+    pub fn count_word(&self, key: &str) -> Option<Entry> {
+        self.get(key)?;
+        self.write(key, |e| e.words = e.words.saturating_add(1), false)
+    }
+
     /// The player's position, every few seconds and on pause or close; the
     /// file is remembered for "Continue watching" when `recent` is given.
     pub fn save_position(
@@ -209,6 +224,22 @@ impl Resume {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_are_counted_per_video_without_moving_the_history() {
+        let r = Resume::load(None);
+        assert_eq!(r.count_word("nothing"), None, "only a video it knows");
+        r.save_position("a", 300.0, 3000.0, Some(Path::new("/x/A.mkv")));
+        let before = r.get("a").unwrap().updated;
+        r.count_word("a");
+        let e = r.count_word("a").unwrap();
+        assert_eq!(e.words, 2);
+        assert_eq!(e.updated, before);
+        // An entry with no words writes no field (older files read the same).
+        r.save_position("b", 300.0, 3000.0, None);
+        let json = serde_json::to_value(r.get("b").unwrap()).unwrap();
+        assert!(json.get("words").is_none());
+    }
 
     #[test]
     fn positions_watched_and_choices() {

@@ -23,6 +23,8 @@ pub struct AppState {
     /// The Mac App Store copy's sign-in waiting for `lexpad://auth/callback`
     /// (auth.rs); the deep-link handler in lib.rs delivers to it.
     pub scheme_wait: Arc<crate::auth::SchemeWait>,
+    /// The server's message signals for the account (`signals.rs`).
+    pub signals: crate::signals::Cache,
 }
 
 impl AppState {

@@ -644,7 +644,7 @@ pub fn media_resume_save(
 }
 
 /// The most entries "Continue watching" shows.
-const RECENT_MAX: usize = 8;
+pub(crate) const RECENT_MAX: usize = 8;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

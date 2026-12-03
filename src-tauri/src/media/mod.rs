@@ -403,6 +403,97 @@ pub fn open_from_system<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf]) -> bo
     true
 }
 
+/// Where a remembered film is now: its path from the history, found again
+/// through its bookmark in the Mac App Store build (a moved film is
+/// remembered where it went, as Continue watching does).
+fn recent_path(state: &MediaState, key: &str, entry: &resume::Entry) -> Option<PathBuf> {
+    let mut path = entry.path.clone()?;
+    if let Some(kept) = entry.bookmark.as_deref() {
+        if let Some(found) = state.bookmarks.learn(kept) {
+            if found.path != path || found.refreshed.is_some() {
+                state
+                    .resume
+                    .moved_quietly(key, &found.path, found.refreshed.clone());
+            }
+            path = found.path;
+        }
+    }
+    Some(path)
+}
+
+/// Continue watching as the "minutes left" note sees it (`notify::film`):
+/// the same films, each said to be on disk only when it is there now.
+pub fn film_candidates(state: &MediaState) -> Vec<crate::notify::film::Candidate> {
+    state
+        .resume
+        .recent(commands::RECENT_MAX)
+        .into_iter()
+        .filter_map(|(key, e)| {
+            let path = recent_path(state, &key, &e)?;
+            let on_disk = state.bookmarks.with_access(&path, || path.is_file());
+            Some(crate::notify::film::Candidate {
+                file_name: e.name.clone().unwrap_or_default(),
+                position: e.position,
+                duration: e.duration,
+                watched: e.watched,
+                updated: e.updated,
+                words: e.words,
+                on_disk,
+                key,
+            })
+        })
+        .collect()
+}
+
+/// A remembered film that is not where it was, for Player home's message.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingFilm {
+    /// The resume key: Continue watching's tile with the missing state.
+    pub key: String,
+    /// The file's name (the page cleans it as it does the tile's).
+    pub name: String,
+    /// Where it was left, in seconds.
+    pub position: f64,
+}
+
+/// Opens a film from the history in the Player, where it was left (a click
+/// on the "minutes left" note). `Err` when the file is no longer there, or
+/// the history no longer knows it (then without a name).
+pub fn open_recent(app: &AppHandle, key: &str) -> Result<(), Option<MissingFilm>> {
+    let state = app.try_state::<Arc<MediaState>>().ok_or(None)?;
+    let entry = state.resume.get(key).ok_or(None)?;
+    let missing = || {
+        Some(MissingFilm {
+            key: key.to_owned(),
+            name: entry.name.clone().unwrap_or_default(),
+            position: entry.position,
+        })
+    };
+    let path = recent_path(&state, key, &entry).ok_or_else(missing)?;
+    let opened = state.bookmarks.with_access(&path, || {
+        path.is_file()
+            && crate::open_media(
+                app,
+                std::slice::from_ref(&path),
+                crate::player_window::Door::File,
+            )
+    });
+    if opened {
+        Ok(())
+    } else {
+        Err(missing())
+    }
+}
+
+/// The history key of the film played last in this run, while it is still
+/// open (a word saved from the Player is counted for it).
+pub fn playing_key(state: &MediaState) -> Option<String> {
+    let session = state.sessions.lock().ok()?.last().cloned()?;
+    let size = std::fs::metadata(&session.path).ok()?.len();
+    Some(resume::key_for(&session.path, size))
+}
+
 /// The Player's window (the desktop glue makes it: the web app at `#/player`).
 pub const PLAYER_LABEL: &str = "player";
 
