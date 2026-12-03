@@ -114,6 +114,10 @@ windows = { version = "0.61", features = [
   "ApplicationModel",
   "ApplicationModel_Activation",
   "Win32_Graphics_Dwm",
+  # lexpad:// for clicked notifications: is it registered (notify/windows.rs).
+  "Win32_System_Registry",
+  # The Microsoft Store's own rating dialog (review.rs).
+  "Services_Store",
 ] }
 
 [profile.release]
