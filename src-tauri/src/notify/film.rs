@@ -56,6 +56,15 @@ pub const DEFAULT_AT: (u32, u32) = (19, 0);
 /// the server's budget is the one of that moment, far enough that the system
 /// has it in hand when the time comes.
 pub const SLOT_LEAD: Duration = Duration::minutes(2);
+/// A moment that passed less than this long ago may still be asked for and
+/// shown (a computer that slept through it, a slow answer); an older one is
+/// gone for that day.
+pub const LATE_GRACE: Duration = Duration::minutes(10);
+/// A granted note whose moment is this close (or past) is shown at once: the
+/// system would drop or misplace a note scheduled for a time already gone,
+/// and the slot the server counted must not be spent on nothing.
+pub const FIRE_NOW_WITHIN: Duration = Duration::seconds(30);
+
 /// The message kind the server grants slots for (contract §3.1).
 pub const SLOT_KIND: &str = "film_left";
 
@@ -237,9 +246,11 @@ pub fn plan(
         let Some(fire) = local(day.and_time(t)) else {
             continue;
         };
-        // A moment still ahead stays today's, however close (the planner may
-        // wake a little late for its slot); one the server refused does not.
-        if fire <= now || free_from.is_some_and(|f| fire < f) || refused == Some(fire) {
+        // A moment still ahead stays today's, however close, and one just
+        // missed (the planner woke late, the computer slept) for
+        // [`LATE_GRACE`]; one the server refused does not.
+        if fire <= now - LATE_GRACE || free_from.is_some_and(|f| fire < f) || refused == Some(fire)
+        {
             continue;
         }
         if let Some(c) = by_recent.iter().find(|c| fits(c, fire, memory)) {
@@ -328,6 +339,12 @@ pub fn step(fire: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Step {
         Some(f) if f - SLOT_LEAD <= now => Step::AskNow,
         Some(f) => Step::WakeAt(f - SLOT_LEAD),
     }
+}
+
+/// Whether a note granted at `now` for `at` is shown at once rather than
+/// handed to the system for later.
+pub fn fire_now(at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    at - now <= FIRE_NOW_WITHIN
 }
 
 /// The server's answer to a slot request: the send id when granted (a
@@ -733,6 +750,37 @@ mod tests {
         .unwrap();
         assert_eq!(at, utc("2026-12-03T19:00:00Z"));
         assert_eq!(step(Some(at), now), Step::AskNow);
+    }
+
+    #[test]
+    fn a_moment_missed_by_minutes_is_still_asked_for_and_shown_at_once() {
+        let films = [film(KEY_A, "2026-11-30T20:00:00Z")];
+        let plan_at = |now| {
+            plan(
+                &films,
+                &FilmMemory::default(),
+                now,
+                day("2026-12-03"),
+                local,
+                None,
+                &BTreeSet::new(),
+            )
+            .map(|(_, at)| at)
+        };
+        // The Mac slept from 18:50 and woke at 19:04: 19:00 is still today's.
+        let woke = utc("2026-12-03T19:04:00Z");
+        let at = plan_at(woke).unwrap();
+        assert_eq!(at, utc("2026-12-03T19:00:00Z"));
+        assert_eq!(step(Some(at), woke), Step::AskNow);
+        assert!(fire_now(at, woke), "shown now, not scheduled in the past");
+        // Woke at 19:10: gone for today.
+        assert_eq!(
+            plan_at(utc("2026-12-03T19:10:00Z")),
+            Some(utc("2026-12-04T19:00:00Z"))
+        );
+        // Granted two minutes ahead: handed to the system for its moment.
+        assert!(!fire_now(at, utc("2026-12-03T18:58:00Z")));
+        assert!(fire_now(at, utc("2026-12-03T18:59:40Z")));
     }
 
     #[test]

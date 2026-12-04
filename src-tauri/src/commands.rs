@@ -646,8 +646,15 @@ pub async fn disconnect(app: AppHandle, state: State<'_, AppState>) -> Result<()
         // ...and its reminders: their counts and words are this learner's.
         s.reminder_plan.clear();
         s.reminder_plan_account = None;
+        // A granted film note goes with them (it needs the account's budget).
+        s.film_note.planned = None;
     })?;
     state.signals.clear();
+    // The system's copies too: with no plan kept, the planner leaves the
+    // system alone (an update from 0.3.x), so the sign-out clears them here.
+    tauri::async_runtime::spawn_blocking(notify::silence)
+        .await
+        .ok();
     state.notebooks.lock().map_err(|_| "lock")?.clear();
     let _ = app.emit("session:changed", ());
     Ok(())
@@ -1161,7 +1168,15 @@ pub async fn set_notifications(
     state: State<'_, AppState>,
     on: bool,
 ) -> Result<notify::Access, String> {
-    state.update_settings(|s| s.notifications = on)?;
+    state.update_settings(|s| {
+        s.notifications = on;
+        // Off takes the film note off the system: it is no longer planned,
+        // so turning back on plans it afresh instead of trusting a note the
+        // system no longer holds.
+        if !on {
+            s.film_note.planned = None;
+        }
+    })?;
     if !on {
         tauri::async_runtime::spawn_blocking(notify::silence)
             .await

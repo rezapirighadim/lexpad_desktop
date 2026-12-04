@@ -91,10 +91,7 @@ impl Cache {
             .ok()
             .and_then(|l| {
                 l.as_ref()
-                    .filter(|(_, at, who)| {
-                        who == account
-                            && now.signed_duration_since(*at).to_std().unwrap_or_default() < TRUST
-                    })
+                    .filter(|(_, at, who)| who == account && age_ok(*at, now, TRUST))
                     .map(|(s, _, _)| s.clone())
             })
             .unwrap_or_default()
@@ -110,7 +107,16 @@ impl Cache {
                     .filter(|(_, _, who)| who == account)
                     .map(|(_, at, _)| *at)
             })
-            .is_none_or(|at| now.signed_duration_since(at).to_std().unwrap_or_default() >= max)
+            .is_none_or(|at| !age_ok(at, now, max))
+    }
+
+    /// Forgets the answer for `account` only (a failed read, see [`fresh`]).
+    pub fn forget(&self, account: &str) {
+        if let Ok(mut l) = self.last.lock() {
+            if l.as_ref().is_some_and(|(_, _, who)| who == account) {
+                *l = None;
+            }
+        }
     }
 
     pub fn store(&self, account: &str, signals: Signals, now: DateTime<Utc>) {
@@ -125,6 +131,16 @@ impl Cache {
             *l = None;
         }
     }
+}
+
+/// Whether an answer stamped `at` is younger than `max` at `now`. One dated
+/// ahead of the clock by more than a minute (the clock was moved back) is
+/// not trusted at all.
+fn age_ok(at: DateTime<Utc>, now: DateTime<Utc>, max: Duration) -> bool {
+    if at > now + chrono::Duration::minutes(1) {
+        return false;
+    }
+    now.signed_duration_since(at).to_std().unwrap_or_default() < max
 }
 
 /// Reads the signals now. `None` signed out or on any failure: the caller
@@ -151,16 +167,25 @@ pub fn parse(answer: serde_json::Value) -> Option<Signals> {
 }
 
 /// The signals for the account signed in now, read again when older than
-/// `max`. Signed out: `None`.
+/// `max`. Signed out: `None`. A read that fails forgets the old answer, so
+/// every signal is its safe default until the next read succeeds (contract
+/// §3: on an error the local plan stands, it does not keep yielding).
 pub async fn fresh(state: &crate::state::AppState, max: Duration) -> Option<Signals> {
     let user = state.api.user().await?;
     let now = Utc::now();
     if state.signals.stale(&user.id, max, now) {
-        if let Some(s) = fetch(&state.api).await {
-            state.signals.store(&user.id, s, now);
-        }
+        let read = fetch(&state.api).await;
+        settle_read(&state.signals, &user.id, read, now);
     }
     Some(state.signals.current(&user.id))
+}
+
+/// Keeps a successful read, or forgets the account's answer after a failed one.
+pub fn settle_read(cache: &Cache, account: &str, read: Option<Signals>, now: DateTime<Utc>) {
+    match read {
+        Some(s) => cache.store(account, s, now),
+        None => cache.forget(account),
+    }
 }
 
 #[cfg(test)]
@@ -229,6 +254,44 @@ mod tests {
         assert_eq!(c.current("u2"), Signals::default());
         c.clear();
         assert_eq!(c.current_at("u1", now), Signals::default());
+    }
+
+    #[test]
+    fn a_failed_read_brings_the_local_plan_back_at_once() {
+        let c = Cache::default();
+        let now = at("2026-12-03T10:00:00Z");
+        let yielding = Signals {
+            phone_takes_reminders: true,
+            ..Signals::default()
+        };
+        settle_read(&c, "u1", Some(yielding.clone()), now);
+        assert_eq!(c.current_at("u1", now), yielding);
+        // The read just before a reminder fails (offline, the API down).
+        let later = now + chrono::Duration::hours(6);
+        settle_read(&c, "u1", None, later);
+        assert_eq!(c.current_at("u1", later), Signals::default());
+        assert!(c.stale("u1", EVERY, later), "read again next time");
+        // Another account's failure never touches this one's answer.
+        settle_read(&c, "u1", Some(yielding.clone()), later);
+        c.forget("u2");
+        assert_eq!(c.current_at("u1", later), yielding);
+    }
+
+    #[test]
+    fn an_answer_dated_ahead_of_the_clock_is_not_trusted() {
+        let c = Cache::default();
+        let now = at("2026-12-03T10:00:00Z");
+        let s = Signals {
+            phone_takes_reminders: true,
+            ..Signals::default()
+        };
+        // Stored, then the clock went back two hours.
+        c.store("u1", s.clone(), now);
+        let back = now - chrono::Duration::hours(2);
+        assert!(c.stale("u1", EVERY, back));
+        assert_eq!(c.current_at("u1", back), Signals::default());
+        // A few seconds of drift is fine.
+        assert_eq!(c.current_at("u1", now - chrono::Duration::seconds(30)), s);
     }
 
     #[test]
