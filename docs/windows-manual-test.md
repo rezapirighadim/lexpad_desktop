@@ -143,4 +143,27 @@ Use the installer from the latest `build` run on GitHub (Actions → build → a
       arrive; a video dropped there still opens the Player.
     - See Pro → Continue in your browser opens lexpad.app's checkout in the default browser.
 
+26. **Notifications (branch feat/notifications-dec3): what this Mac could not check.**
+    - Install the setup (.exe), then the .msi on another account: `HKCU` (setup) or `HKLM`
+      (MSI) `Software\Classes\lexpad\shell\open\command` is `"…\Lexpad.exe" "%1"`; uninstall
+      removes `Software\Classes\lexpad`. The Store's MSIX: Settings → Apps → Default apps →
+      "Choose defaults by link type" lists LEXPAD → Lexpad.
+    - Click target: send a gift or a message with a link to `/settings/plan` from the admin
+      panel; with Lexpad running, click its toast: Lexpad's window opens on Plan, not Today.
+      Quit Lexpad, send another, click it: Lexpad starts on that page and no second window
+      (Player home) opens. Same in the Store copy.
+    - The click beacon: the admin's Notifications report counts the click as opened (`sid`).
+    - Yield: sign in on an Android phone that takes server reminders; within 6 hours (or after
+      a restart of Lexpad) the scheduled toasts `lexpad-r1`…`lexpad-r3` and `lexpad-r8` are gone
+      (PowerShell: `[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::CreateToastNotifier("app.lexpad.desktop").GetScheduledToastNotifications() | % Id`).
+    - Film note: play a film past 3 minutes and stop with 10+ minutes left; set the clock 2 days
+      on (or wait), restart Lexpad and keep it running: 2 minutes before the reminder time or
+      19:00 it asks the server for a slot, and only then is `lexpad-film` scheduled. Click
+      it with Lexpad running, and quit: the Player opens on the film at the right second and
+      Lexpad's window stays shut. Move the film and click again: Player home opens (the page
+      says where it was once the front's toast ships).
+    - Microsoft Store review: with an eligible account (server `reviewAsk.eligible`), the
+      window's review moment opens the Store's own rating dialog over Lexpad's window; Cancel
+      answers `dismissed`. The setup (.exe) build never opens it.
+
 Report anything that differs, with a screenshot, in the to-do list.

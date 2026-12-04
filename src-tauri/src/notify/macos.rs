@@ -1,6 +1,7 @@
 //! macOS: the UserNotifications framework. Reminders are handed to the
 //! system with a time trigger, so they arrive even while Lexpad's window is
-//! shut; a click comes back through the delegate and opens the window.
+//! shut; a click comes back through the delegate and opens its place
+//! (`open_click`: Lexpad's window, or the Player on a film).
 //!
 //! The framework works only for an app in its bundle (Lexpad.app): run as a
 //! bare binary (tests, `cargo run`) it would throw, so every call checks for
@@ -57,7 +58,7 @@ define_class!(
         ) {
             let key = response.notification().request().identifier().to_string();
             if let Some(app) = APP.get() {
-                crate::main_window::open(app, Some(super::path_for(&key)));
+                super::open_click(app, super::click_for(app, &key));
             }
             handler.call(());
         }
@@ -160,6 +161,21 @@ pub fn replace_reminders(plan: &[Planned]) {
         let after = (p.at - now).num_milliseconds() as f64 / 1000.0;
         if after > 0.0 {
             add(&center, &reminder_key(p.id), &p.title, &p.body, after);
+        }
+    }
+}
+
+/// Replaces the film note (`film::KEY`) the system holds; `None` takes it back.
+pub fn replace_film(note: Option<&super::film::FilmNote>) {
+    let Some(center) = center() else {
+        return;
+    };
+    let keys = [NSString::from_str(super::film::KEY)];
+    center.removePendingNotificationRequestsWithIdentifiers(&NSArray::from_retained_slice(&keys));
+    if let Some(n) = note {
+        let after = (n.at - chrono::Utc::now()).num_milliseconds() as f64 / 1000.0;
+        if after > 0.0 {
+            add(&center, super::film::KEY, &n.title, &n.body, after);
         }
     }
 }

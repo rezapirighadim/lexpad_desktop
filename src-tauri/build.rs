@@ -53,6 +53,12 @@ fn main() {
             "set_notifications",
             "schedule_reminders",
             "open_notification_settings",
+            // The server's message signals and the store's rating dialog
+            // (signals.rs, review.rs), and the film a clicked note could not
+            // find (notify/film.rs).
+            "message_signals",
+            "review_request",
+            "player_take_film_missing",
             "latest_release",
             // An export from Lexpad's window, written to Downloads (export.rs).
             "save_export",

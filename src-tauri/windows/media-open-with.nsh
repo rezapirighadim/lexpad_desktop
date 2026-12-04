@@ -9,6 +9,8 @@
 ; (msix/AppxManifest.xml), which Windows treats the same way.
 ; Hooked in by tauri.conf.json, bundle.windows.nsis.installerHooks.
 ;
+; It also registers lexpad:// for clicked notifications (notify/windows.rs).
+;
 ; It also adds the second Start menu entry, "Lexpad Player": the same
 ; Lexpad.exe started with --player, which opens straight into the Player
 ; (owner, 26 Oct 2026: one app, two ways in). The shortcut carries the
@@ -96,6 +98,14 @@
   !insertmacro LexpadOpenWith "webvtt"
   !insertmacro LexpadOpenWith "ass"
   !insertmacro LexpadOpenWith "ssa"
+  ; lexpad://notify/?path=…: a clicked notification starts Lexpad with its
+  ; own place (src-tauri/src/notify/windows.rs); the running copy takes it.
+  ; Only "notify" addresses do anything; the macOS sign-in callback is not
+  ; used on Windows (it signs in through the loopback).
+  WriteRegStr SHCTX "Software\Classes\lexpad" "" "URL:Lexpad"
+  WriteRegStr SHCTX "Software\Classes\lexpad" "URL Protocol" ""
+  WriteRegStr SHCTX "Software\Classes\lexpad\DefaultIcon" "" "$INSTDIR\${MAINBINARYNAME}.exe,0"
+  WriteRegStr SHCTX "Software\Classes\lexpad\shell\open\command" "" '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"'
   ; "Lexpad Player" in the Start menu, beside "Lexpad" (not with /NS).
   ${If} $NoShortcutMode <> 1
     CreateShortcut "$SMPROGRAMS\${LEXPAD_PLAYER_LNK}" "$INSTDIR\${MAINBINARYNAME}.exe" "--player" "$INSTDIR\${MAINBINARYNAME}.exe" 0
@@ -135,6 +145,7 @@
   !insertmacro LexpadOpenWithRemove "ass"
   !insertmacro LexpadOpenWithRemove "ssa"
   DeleteRegKey SHCTX "Software\Classes\${LEXPAD_PROGID}"
+  DeleteRegKey SHCTX "Software\Classes\lexpad"
   DeleteRegValue SHCTX "Software\RegisteredApplications" "Lexpad"
   DeleteRegKey SHCTX "Software\Lexpad\Capabilities"
   DeleteRegKey SHCTX "Software\Classes\Applications\${MAINBINARYNAME}.exe"
