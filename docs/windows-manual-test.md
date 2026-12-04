@@ -157,7 +157,8 @@ Use the installer from the latest `build` run on GitHub (Actions → build → a
       a restart of Lexpad) the scheduled toasts `lexpad-r1`…`lexpad-r3` and `lexpad-r8` are gone
       (PowerShell: `[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]::CreateToastNotifier("app.lexpad.desktop").GetScheduledToastNotifications() | % Id`).
     - Film note: play a film past 3 minutes and stop with 10+ minutes left; set the clock 2 days
-      on (or wait), restart Lexpad: `lexpad-film` is scheduled at the reminder time or 19:00. Click
+      on (or wait), restart Lexpad and keep it running: 2 minutes before the reminder time or
+      19:00 it asks the server for a slot, and only then is `lexpad-film` scheduled. Click
       it with Lexpad running, and quit: the Player opens on the film at the right second and
       Lexpad's window stays shut. Move the film and click again: Player home opens (the page
       says where it was once the front's toast ships).
