@@ -185,11 +185,14 @@ scripts/mas-asc-listing.py       the macOS version, listing text and review deta
 - **Notifications** (`notify/`): the daily reminder's plan is the web app's own
   (`sync/reminder.ts`, real counts only), handed to the core (`schedule_reminders`), kept in
   `settings.json` (`reminderPlan`, with the account that made it, `reminderPlanAccount`: it rings
-  only while that learner is signed in here, and signing out forgets it) and given to the system
+  only while that learner is signed in here, and signing out forgets it and clears the system's
+  reminders; while no plan was ever handed to this build, an update from 0.3.x, the system's
+  reminders are left as they are, `notify::Held::Untouched`) and given to the system
   (UNUserNotificationCenter / scheduled toasts) so it arrives with the window shut. The core alone
   decides the yield: while a phone of the account takes the server's reminders (`GET
 /me/message-signals`, `signals.rs`, `phoneTakesReminders`, read at start, every 6 h and 10
-  minutes before each reminder fires; an answer older than 24 h is no longer used) the daily
+  minutes before each reminder fires; a failed read forgets the answer, and one older than 24 h or
+  dated ahead of the clock is not used) the daily
   reminder (ids 1–3) and the streak nudge (8) are left out here (`notify::effective`) and come
   back when it stops, with the window shut too; no answer keeps the plan. The window must hand
   over its whole plan (front request: `sync/reminder.ts` does not yield on desktop). Only
@@ -199,7 +202,7 @@ scripts/mas-asc-listing.py       the macOS version, listing text and review deta
   every 30 minutes and pops up only what `pick` lets through (see its doc: unread, fresh,
   product news only when allowed, a note about the plan only when its row says `popUp`, a
   come-back note only when desktop is the account's only install (`desktopOnly`), its row
-  says `popUp` and it is under 48 h old, nothing but account notes in the quiet hours 21:30–08:30, not already popped
+  says `popUp`, it is under 48 h old and newer than this build's first read (`comeback_since`), nothing but account notes in the quiet hours 21:30–08:30, not already popped
   elsewhere). A click opens the notification's own place (`open_click`): Lexpad's window on the
   row's `tapPath` (else its old `link`, else Today), only when it is a plain path to one of the
   app's ordinary pages (`click_path`, `CLICK_PAGES`: never a sign-in, connect or password flow,
@@ -211,8 +214,10 @@ scripts/mas-asc-listing.py       the macOS version, listing text and review deta
   planned in the core from Continue watching (once a week, twice per film ever, never in the
   quiet hours, words counted per film in `media-resume.json` for the film whose position was
   saved last), shown only when the server grants it a slot in the learner's budget (`POST
-/me/message-slots`, asked 2 minutes before it fires; its `sid` goes with the click; refused or
-  unanswered, that moment is skipped), its title from `notify/title.rs`,
+/me/message-slots`, asked 2 minutes before it fires, or up to 10 minutes late after a sleep, and
+  shown at once when granted that late; its `sid` goes with the click; refused or unanswered, that
+  moment is skipped; the planner sleeps in one-minute ticks against the wall clock, since a timer
+  stops while the computer sleeps), its title from `notify/title.rs`,
   the Rust copy of `videoTitle.ts` (shared cases in `fixtures/video-titles.json`). A moved film
   opens Player home with `player:film-missing` / `player_take_film_missing`. The store's own
   rating dialog (`review_request`, `review.rs`, any contract `kind` of 1–16 letters) opens only in the Mac App Store build (StoreKit)
