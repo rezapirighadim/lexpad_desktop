@@ -756,7 +756,8 @@ pub fn run() {
                     }
                     let again = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        notify::apply_reminders(&again).await;
+                        // Never the permission prompt: nobody asked for it here.
+                        notify::apply_reminders(&again, false).await;
                     });
                     notify::wake_planner();
                 });

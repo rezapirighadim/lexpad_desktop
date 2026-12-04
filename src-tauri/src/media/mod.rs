@@ -486,12 +486,37 @@ pub fn open_recent(app: &AppHandle, key: &str) -> Result<(), Option<MissingFilm>
     }
 }
 
-/// The history key of the film played last in this run, while it is still
-/// open (a word saved from the Player is counted for it).
+/// How lately a film's position must have been saved for a word to count
+/// for it: the Player saves it every few seconds while playing and on pause,
+/// so a film paused this long ago while the learner reads its subtitles
+/// still counts, and a session left open behind another film does not.
+pub const PLAYING_FRESH_S: i64 = 30 * 60;
+
+/// The history key of the film being watched now (a word saved from the
+/// Player is counted for it): of the films still open, the one whose
+/// position was saved last, within [`PLAYING_FRESH_S`].
 pub fn playing_key(state: &MediaState) -> Option<String> {
-    let session = state.sessions.lock().ok()?.last().cloned()?;
-    let size = std::fs::metadata(&session.path).ok()?.len();
-    Some(resume::key_for(&session.path, size))
+    let sessions = state.sessions.lock().ok()?.clone();
+    let open: Vec<(String, Option<i64>)> = sessions
+        .iter()
+        .filter_map(|s| {
+            let size = std::fs::metadata(&s.path).ok()?.len();
+            let key = resume::key_for(&s.path, size);
+            let updated = state.resume.get(&key).map(|e| e.updated);
+            Some((key, updated))
+        })
+        .collect();
+    watching(&open, chrono::Utc::now().timestamp())
+}
+
+/// [`playing_key`]'s rule over the open films' keys and when each one's
+/// position was last saved (`None`: never).
+pub fn watching(open: &[(String, Option<i64>)], now: i64) -> Option<String> {
+    open.iter()
+        .filter_map(|(k, t)| t.map(|t| (k, t)))
+        .filter(|(_, t)| now - t <= PLAYING_FRESH_S && *t <= now + 60)
+        .max_by_key(|(_, t)| *t)
+        .map(|(k, _)| k.clone())
 }
 
 /// The Player's window (the desktop glue makes it: the web app at `#/player`).
@@ -549,6 +574,46 @@ mod tests {
             "/no/such/file.mkv".into(),
         ]);
         assert_eq!(found, vec![PathBuf::from(me)]);
+    }
+
+    #[test]
+    fn a_word_counts_for_the_film_watched_now_not_one_left_open() {
+        let now = 1_000_000;
+        let open = |v: &[(&str, Option<i64>)]| -> Vec<(String, Option<i64>)> {
+            v.iter().map(|(k, t)| ((*k).to_owned(), *t)).collect()
+        };
+        // An older session still open behind the film playing now.
+        assert_eq!(
+            watching(
+                &open(&[("new", Some(now - 5)), ("old", Some(now - 600))]),
+                now
+            )
+            .as_deref(),
+            Some("new")
+        );
+        // The order sessions were opened in does not decide it.
+        assert_eq!(
+            watching(
+                &open(&[("old", Some(now - 600)), ("new", Some(now - 5))]),
+                now
+            )
+            .as_deref(),
+            Some("new")
+        );
+        // Paused a while ago (reading the subtitles): still that film.
+        assert_eq!(
+            watching(&open(&[("a", Some(now - PLAYING_FRESH_S))]), now).as_deref(),
+            Some("a")
+        );
+        // Nothing saved lately, or never: no film.
+        assert_eq!(
+            watching(
+                &open(&[("a", Some(now - PLAYING_FRESH_S - 1)), ("b", None)]),
+                now
+            ),
+            None
+        );
+        assert_eq!(watching(&[], now), None);
     }
 }
 

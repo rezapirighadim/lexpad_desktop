@@ -14,6 +14,13 @@
 //! - At the learner's reminder time on a day the desktop's own reminder does
 //!   not fire (nothing due, or the phone rings instead), else 19:00. Never in
 //!   the quiet hours (21:30–08:30, `super::quiet`).
+//! - Shown only when the server grants it a slot in the learner's attention
+//!   budget (`POST /me/message-slots`, contract §3.1: the day and week caps,
+//!   quiet hours, one per topic, the fatigue stop). The slot is asked for
+//!   [`SLOT_LEAD`] before the note fires, so the budget it is counted in is
+//!   the one of that moment; only a granted note is handed to the system, and
+//!   its send id goes with a click to `POST /push/opened`. Refused, or no
+//!   answer: that moment is skipped (the note is never urgent).
 //!
 //! The words it says are real: the minutes left from the saved position,
 //! the words saved on this computer while that film played (`Entry::words`),
@@ -45,6 +52,12 @@ pub const EVERY: Duration = Duration::days(7);
 pub const MAX_PER_FILM: u32 = 2;
 /// The note's hour on a day the learner's reminder rings (or none is set).
 pub const DEFAULT_AT: (u32, u32) = (19, 0);
+/// The slot is asked for this long before the note fires: close enough that
+/// the server's budget is the one of that moment, far enough that the system
+/// has it in hand when the time comes.
+pub const SLOT_LEAD: Duration = Duration::minutes(2);
+/// The message kind the server grants slots for (contract §3.1).
+pub const SLOT_KIND: &str = "film_left";
 
 /// One film from the history, as the planner sees it.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,13 +88,22 @@ pub struct FilmMemory {
     pub fired: HashMap<String, u32>,
     /// The film of the last note that fired, for a click on it after a restart.
     pub last_key: Option<String>,
+    /// The send id of the last note that fired, for that click's beacon.
+    pub last_sid: Option<String>,
+    /// A moment (RFC 3339) the server did not grant (or did not answer for):
+    /// the planner moves on to the next one instead of asking again.
+    pub refused: Option<String>,
 }
 
+/// A note the server granted and the system holds.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedFilm {
     pub key: String,
     pub at: String,
+    /// The slot's send id (contract §3.1).
+    #[serde(default)]
+    pub sid: Option<String>,
 }
 
 /// The note to hand the system.
@@ -92,6 +114,8 @@ pub struct FilmNote {
     pub title: String,
     pub body: String,
     pub path: String,
+    /// The granted slot's send id, for the click's beacon.
+    pub sid: Option<String>,
 }
 
 fn parse_at(s: &str) -> Option<DateTime<Utc>> {
@@ -111,6 +135,7 @@ pub fn settle(memory: &mut FilmMemory, now: DateTime<Utc>) -> bool {
             memory.planned = None;
             memory.last_fired = Some(p.at);
             memory.last_key = Some(p.key.clone());
+            memory.last_sid = p.sid.clone();
             *memory.fired.entry(p.key).or_insert(0) += 1;
             true
         }
@@ -122,20 +147,31 @@ pub fn settle(memory: &mut FilmMemory, now: DateTime<Utc>) -> bool {
     }
 }
 
-/// The film a click on the note names: the planned one once its time has
-/// come, else the last one that fired.
-pub fn clicked_key(memory: &FilmMemory, now: DateTime<Utc>) -> Option<String> {
+/// The film a click on the note names, and its send id: the planned one
+/// once its time has come, else the last one that fired.
+pub fn clicked(memory: &FilmMemory, now: DateTime<Utc>) -> Option<(String, Option<String>)> {
     memory
         .planned
         .as_ref()
         .filter(|p| parse_at(&p.at).is_some_and(|at| at <= now))
-        .map(|p| p.key.clone())
-        .or_else(|| memory.last_key.clone())
+        .map(|p| (p.key.clone(), p.sid.clone()))
+        .or_else(|| {
+            memory
+                .last_key
+                .clone()
+                .map(|k| (k, memory.last_sid.clone()))
+        })
+}
+
+/// Whether a time of day may carry the note: outside the quiet hours, and
+/// so is the moment its slot is asked for ([`SLOT_LEAD`] before).
+fn open_at(t: NaiveTime) -> bool {
+    !super::quiet(t) && !super::quiet(t - SLOT_LEAD)
 }
 
 /// When the note may fire on `day`: the reminder's time when the desktop's
 /// own reminder does not ring that day, else 19:00; a time in the quiet
-/// hours falls back to 19:00.
+/// hours (or right at their end, see [`open_at`]) falls back to 19:00.
 fn time_on(
     day: NaiveDate,
     reminder: Option<NaiveTime>,
@@ -143,7 +179,7 @@ fn time_on(
 ) -> NaiveTime {
     let default = NaiveTime::from_hms_opt(DEFAULT_AT.0, DEFAULT_AT.1, 0).expect("valid time");
     match reminder {
-        Some(t) if !ringing.contains(&day) && !super::quiet(t) => t,
+        Some(t) if !ringing.contains(&day) && open_at(t) => t,
         _ => default,
     }
 }
@@ -156,6 +192,7 @@ fn fits(c: &Candidate, fire: DateTime<Utc>, memory: &FilmMemory) -> bool {
     };
     let away = fire - played;
     c.on_disk
+        && display_name(&c.file_name).is_some()
         && !c.watched
         && c.duration > 0.0
         && left >= MIN_LEFT_S
@@ -167,8 +204,8 @@ fn fits(c: &Candidate, fire: DateTime<Utc>, memory: &FilmMemory) -> bool {
 }
 
 /// The next note, if any: the first moment in the coming week that is free
-/// of the 7-day rule, outside the quiet hours and in the future, with the
-/// most recently played film that fits it.
+/// of the 7-day rule, outside the quiet hours, in the future and not refused
+/// by the server, with the most recently played film that fits it.
 ///
 /// `local`: turns a local date and time into an instant (the computer's
 /// zone; `None` for a time that does not exist there, a clock change).
@@ -190,16 +227,19 @@ pub fn plan(
         .map(|d| d + EVERY);
     let mut by_recent: Vec<&Candidate> = films.iter().collect();
     by_recent.sort_by_key(|c| std::cmp::Reverse(c.updated));
+    let refused = memory.refused.as_deref().and_then(parse_at);
     for offset in 0..7 {
         let day = today + Duration::days(offset);
         let t = time_on(day, reminder, ringing);
-        if super::quiet(t) {
+        if !open_at(t) {
             continue;
         }
         let Some(fire) = local(day.and_time(t)) else {
             continue;
         };
-        if fire <= now + Duration::minutes(1) || free_from.is_some_and(|f| fire < f) {
+        // A moment still ahead stays today's, however close (the planner may
+        // wake a little late for its slot); one the server refused does not.
+        if fire <= now || free_from.is_some_and(|f| fire < f) || refused == Some(fire) {
             continue;
         }
         if let Some(c) = by_recent.iter().find(|c| fits(c, fire, memory)) {
@@ -241,9 +281,19 @@ pub fn clock(seconds: f64) -> String {
     }
 }
 
-/// The note for a film (spec §6.1, final copy).
-pub fn note(c: &Candidate, at: DateTime<Utc>) -> FilmNote {
-    let name = super::title::short_name(&c.file_name);
+/// The film's name as the note says it, `None` when nothing of a title is
+/// left once the file name is cleaned ("-ep5.mkv", ""): such a film is never
+/// named rather than "… left in  E5".
+pub fn display_name(file_name: &str) -> Option<String> {
+    let t = super::title::parse_title(file_name);
+    (!t.title.trim().is_empty())
+        .then(|| super::title::short_name(file_name).trim().to_owned())
+        .filter(|n| !n.is_empty())
+}
+
+/// The note for a film (spec §6.1, final copy), with its granted slot's id.
+pub fn note(c: &Candidate, at: DateTime<Utc>, sid: Option<String>) -> FilmNote {
+    let name = display_name(&c.file_name).unwrap_or_else(|| c.file_name.trim().to_owned());
     let time = clock(c.position);
     let body = match c.words {
         0 => format!("Pick up at {time}, where you stopped."),
@@ -256,7 +306,46 @@ pub fn note(c: &Candidate, at: DateTime<Utc>) -> FilmNote {
         title: format!("{} in {name}", time_left(c.duration - c.position)),
         body,
         path: format!("{PATH_PREFIX}{}", c.key),
+        sid,
     }
+}
+
+/// What the planner does with the next note now.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// Nothing to plan.
+    Nothing,
+    /// Ask the server for the slot now.
+    AskNow,
+    /// Wake at this moment to ask for it.
+    WakeAt(DateTime<Utc>),
+}
+
+/// Whether the slot for a note firing at `fire` is asked now or later.
+pub fn step(fire: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Step {
+    match fire {
+        None => Step::Nothing,
+        Some(f) if f - SLOT_LEAD <= now => Step::AskNow,
+        Some(f) => Step::WakeAt(f - SLOT_LEAD),
+    }
+}
+
+/// The server's answer to a slot request: the send id when granted (a
+/// granted answer without a well-formed id is granted with none), `None`
+/// when refused or not understood.
+pub fn granted(answer: &serde_json::Value) -> Option<Option<String>> {
+    (answer.get("granted").and_then(serde_json::Value::as_bool) == Some(true)).then(|| {
+        answer
+            .get("sid")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| super::is_sid(s))
+            .map(str::to_owned)
+    })
+}
+
+/// The slot request's body (contract §3.1: topic at most 64 characters).
+pub fn slot_request(key: &str) -> serde_json::Value {
+    serde_json::json!({ "kind": SLOT_KIND, "topic": format!("film:{key}") })
 }
 
 /// The film key a click path names, when it is one (`resume::key_for`: 32
@@ -310,7 +399,7 @@ mod tests {
     #[test]
     fn the_note_reads_as_the_spec_writes_it() {
         let c = film(KEY_A, "2026-12-01T20:00:00Z");
-        let n = note(&c, utc("2026-12-04T19:00:00Z"));
+        let n = note(&c, utc("2026-12-04T19:00:00Z"), None);
         assert_eq!(n.title, "38 minutes left in Dark S1 E4");
         assert_eq!(n.body, "You saved 12 words from it. Pick up at 41:20.");
         assert_eq!(n.path, format!("/player/continue/{KEY_A}"));
@@ -319,12 +408,12 @@ mod tests {
             ..c.clone()
         };
         assert_eq!(
-            note(&one, n.at).body,
+            note(&one, n.at, None).body,
             "You saved 1 word from it. Pick up at 41:20."
         );
         let none = Candidate { words: 0, ..c };
         assert_eq!(
-            note(&none, n.at).body,
+            note(&none, n.at, None).body,
             "Pick up at 41:20, where you stopped."
         );
     }
@@ -394,7 +483,8 @@ mod tests {
         let now = utc("2026-12-03T09:00:00Z");
         let films = [film(KEY_A, "2026-11-30T20:00:00Z")];
         let mem = FilmMemory::default();
-        for late in [t(21, 30), t(23, 0), t(6, 0), t(8, 29)] {
+        // 08:30 itself would ask for its slot at 08:28, still quiet.
+        for late in [t(21, 30), t(23, 0), t(6, 0), t(8, 29), t(8, 30)] {
             let (_, at) = plan(
                 &films,
                 &mem,
@@ -413,12 +503,12 @@ mod tests {
             now,
             day("2026-12-03"),
             local,
-            Some(t(8, 30)),
+            Some(t(8, 32)),
             &BTreeSet::new(),
         )
         .unwrap();
-        // 08:30 today has passed (09:00 now): tomorrow at 08:30.
-        assert_eq!(at, utc("2026-12-04T08:30:00Z"));
+        // 08:32 today has passed (09:00 now): tomorrow at 08:32.
+        assert_eq!(at, utc("2026-12-04T08:32:00Z"));
     }
 
     #[test]
@@ -529,6 +619,7 @@ mod tests {
             planned: Some(PlannedFilm {
                 key: KEY_B.into(),
                 at: "2026-11-30T19:00:00Z".into(),
+                sid: None,
             }),
             ..FilmMemory::default()
         };
@@ -537,7 +628,7 @@ mod tests {
         assert_eq!(mem.fired.get(KEY_B), Some(&1));
         assert!(!settle(&mut mem, now), "nothing planned any more");
         assert_eq!(
-            clicked_key(&mem, now).as_deref(),
+            clicked(&mem, now).map(|(k, _)| k).as_deref(),
             Some(KEY_B),
             "a click after it fired"
         );
@@ -577,15 +668,18 @@ mod tests {
             planned: Some(PlannedFilm {
                 key: KEY_A.into(),
                 at: "2026-12-05T19:00:00Z".into(),
+                sid: None,
             }),
             ..FilmMemory::default()
         };
         assert!(!settle(&mut mem, utc("2026-12-03T09:00:00Z")));
         assert!(mem.planned.is_some());
         // Not fired yet: a click names no film (an older note's would be `last_key`).
-        assert_eq!(clicked_key(&mem, utc("2026-12-03T09:00:00Z")), None);
+        assert_eq!(clicked(&mem, utc("2026-12-03T09:00:00Z")), None);
         assert_eq!(
-            clicked_key(&mem, utc("2026-12-05T19:00:01Z")).as_deref(),
+            clicked(&mem, utc("2026-12-05T19:00:01Z"))
+                .map(|(k, _)| k)
+                .as_deref(),
             Some(KEY_A),
             "fired, not settled yet"
         );
@@ -593,11 +687,132 @@ mod tests {
             planned: Some(PlannedFilm {
                 key: KEY_A.into(),
                 at: "soon".into(),
+                sid: None,
             }),
             ..FilmMemory::default()
         };
         assert!(settle(&mut broken, utc("2026-12-03T09:00:00Z")));
         assert_eq!(broken, FilmMemory::default());
+    }
+
+    #[test]
+    fn a_moment_the_server_refused_is_skipped_and_the_next_day_taken() {
+        let now = utc("2026-12-03T09:00:00Z");
+        let films = [film(KEY_A, "2026-11-30T20:00:00Z")];
+        let mem = FilmMemory {
+            refused: Some("2026-12-03T19:00:00Z".into()),
+            ..FilmMemory::default()
+        };
+        let (_, at) = plan(
+            &films,
+            &mem,
+            now,
+            day("2026-12-03"),
+            local,
+            None,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert_eq!(at, utc("2026-12-04T19:00:00Z"));
+    }
+
+    #[test]
+    fn a_planner_waking_a_little_late_keeps_todays_moment() {
+        // Woken 30 s before 19:00 (its slot was due at 18:58): still today.
+        let now = utc("2026-12-03T18:59:30Z");
+        let films = [film(KEY_A, "2026-11-30T20:00:00Z")];
+        let (_, at) = plan(
+            &films,
+            &FilmMemory::default(),
+            now,
+            day("2026-12-03"),
+            local,
+            None,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        assert_eq!(at, utc("2026-12-03T19:00:00Z"));
+        assert_eq!(step(Some(at), now), Step::AskNow);
+    }
+
+    #[test]
+    fn a_film_with_no_name_left_is_never_named() {
+        let now = utc("2026-12-03T09:00:00Z");
+        for bad in ["", "   ", "-ep5.mkv"] {
+            assert_eq!(display_name(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            display_name("Dark.S01E04.720p.mkv").as_deref(),
+            Some("Dark S1 E4")
+        );
+        let nameless = Candidate {
+            file_name: "-ep5.mkv".into(),
+            ..film(KEY_A, "2026-11-30T20:00:00Z")
+        };
+        assert_eq!(
+            plan(
+                &[nameless],
+                &FilmMemory::default(),
+                now,
+                day("2026-12-03"),
+                local,
+                None,
+                &BTreeSet::new()
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn the_slot_is_asked_two_minutes_before_and_only_a_grant_shows_the_note() {
+        let fire = utc("2026-12-03T19:00:00Z");
+        assert_eq!(step(None, fire), Step::Nothing);
+        assert_eq!(
+            step(Some(fire), utc("2026-12-03T12:00:00Z")),
+            Step::WakeAt(utc("2026-12-03T18:58:00Z"))
+        );
+        assert_eq!(step(Some(fire), utc("2026-12-03T18:58:00Z")), Step::AskNow);
+        let sid = "01JEXAMPLE7Q4M2K9D3V8N5B6C";
+        assert_eq!(
+            granted(&serde_json::json!({"granted": true, "sid": sid})),
+            Some(Some(sid.to_owned()))
+        );
+        assert_eq!(
+            granted(&serde_json::json!({"granted": true, "sid": "x"})),
+            Some(None)
+        );
+        for no in [
+            serde_json::json!({"granted": false, "reason": "day_cap"}),
+            serde_json::json!({}),
+            serde_json::Value::Null,
+            serde_json::json!({"granted": "yes"}),
+        ] {
+            assert_eq!(granted(&no), None, "{no}");
+        }
+        let body = slot_request(KEY_A);
+        assert_eq!(
+            body,
+            serde_json::json!({"kind": "film_left", "topic": format!("film:{KEY_A}")})
+        );
+        assert!(body["topic"].as_str().unwrap().len() <= 64);
+    }
+
+    #[test]
+    fn a_fired_notes_click_carries_its_send_id() {
+        let sid = "01JEXAMPLE7Q4M2K9D3V8N5B6C";
+        let mut mem = FilmMemory {
+            planned: Some(PlannedFilm {
+                key: KEY_A.into(),
+                at: "2026-12-03T19:00:00Z".into(),
+                sid: Some(sid.into()),
+            }),
+            ..FilmMemory::default()
+        };
+        let after = utc("2026-12-03T19:05:00Z");
+        assert_eq!(clicked(&mem, after), Some((KEY_A.into(), Some(sid.into()))));
+        settle(&mut mem, after);
+        assert_eq!(mem.last_sid.as_deref(), Some(sid));
+        assert_eq!(clicked(&mem, after), Some((KEY_A.into(), Some(sid.into()))));
     }
 
     #[test]

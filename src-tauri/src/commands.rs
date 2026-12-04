@@ -643,7 +643,11 @@ pub async fn disconnect(app: AppHandle, state: State<'_, AppState>) -> Result<()
         if let Some(user) = &user {
             s.recent.retain(|w| w.user_id != user.id);
         }
+        // ...and its reminders: their counts and words are this learner's.
+        s.reminder_plan.clear();
+        s.reminder_plan_account = None;
     })?;
+    state.signals.clear();
     state.notebooks.lock().map_err(|_| "lock")?.clear();
     let _ = app.emit("session:changed", ());
     Ok(())
@@ -1169,7 +1173,7 @@ pub async fn set_notifications(
         .unwrap_or(notify::Access::Unsupported);
     if access == notify::Access::Granted {
         // The kept plan goes back to the system, and the film note is planned.
-        notify::apply_reminders(&app).await;
+        notify::apply_reminders(&app, false).await;
         notify::wake_planner();
     }
     let _ = app.emit("settings:changed", ());
@@ -1190,7 +1194,10 @@ pub async fn schedule_reminders(
     let on = state.settings.lock().map_err(|_| "lock")?.notifications;
     let Some(plan) = plan else {
         state
-            .update_settings(|s| s.reminder_plan.clear())
+            .update_settings(|s| {
+                s.reminder_plan.clear();
+                s.reminder_plan_account = None;
+            })
             .map_err(|_| err(Failure::Error))?;
         tauri::async_runtime::spawn_blocking(|| notify::replace_reminders(&[]))
             .await
@@ -1203,8 +1210,13 @@ pub async fn schedule_reminders(
         .filter(|n| notify::REMINDER_IDS.contains(&n.id))
         .take(notify::REMINDER_IDS.count())
         .collect();
+    // The plan is this account's: it rings only while they are signed in here.
+    let account = state.api.user().await.map(|u| u.id);
     state
-        .update_settings(|s| s.reminder_plan = kept)
+        .update_settings(|s| {
+            s.reminder_plan = kept;
+            s.reminder_plan_account = account;
+        })
         .map_err(|_| err(Failure::Error))?;
     if !on {
         // Silenced on this computer: nothing is held here.
@@ -1213,7 +1225,9 @@ pub async fn schedule_reminders(
             .map_err(|_| err(Failure::Error))?;
         return Ok("unsupported");
     }
-    let status = notify::apply_reminders(&app).await;
+    // The learner's own reminder, planned by the window: the one place the
+    // system's permission prompt may come up (macOS, once), as before.
+    let status = notify::apply_reminders(&app, true).await;
     // The planner reads the phone signal again before these fire, and plans
     // the film note around the new reminder days.
     notify::wake_planner();

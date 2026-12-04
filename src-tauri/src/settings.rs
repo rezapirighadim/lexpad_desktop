@@ -90,6 +90,10 @@ pub struct Settings {
     /// kept so the core can hand it to the system again when the phone stops
     /// ringing for this computer (`notify::effective`), also after a restart.
     pub reminder_plan: Vec<crate::notify::Notice>,
+    /// The account (its id) whose window handed over `reminder_plan`: the plan
+    /// is that learner's (their count, their words) and rings only while they
+    /// are signed in here (`notify::kept_plan`). Signing out forgets both.
+    pub reminder_plan_account: Option<String>,
     /// The "minutes left in {film}" note: planned, fired, per film (`notify::film`).
     pub film_note: crate::notify::film::FilmMemory,
 }
@@ -280,6 +284,7 @@ impl Default for Settings {
             phone_used_by: None,
             video_hint: Default::default(),
             reminder_plan: Vec::new(),
+            reminder_plan_account: None,
             film_note: Default::default(),
         }
     }

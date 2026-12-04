@@ -332,7 +332,6 @@ func sync() async throws {
 
 // MARK: - Who is buying
 
-/// An App Store id for this Apple Account, for the server to sign the
 /// Asks the system to show its rating dialog (src-tauri/src/review.rs, only
 /// when the server says this account may be asked). macOS decides whether the
 /// dialog appears (at most three times a year per app) and says nothing back,
@@ -344,6 +343,7 @@ func requestReview() {
     SKStoreReviewController.requestReview()
 }
 
+/// An App Store id for this Apple Account, for the server to sign the
 /// introductory-offer eligibility with: the cached app transaction, then a
 /// refresh (may show the Apple Account sheet; only from a buy click), then
 /// any verified transaction. Needs macOS 13 (AppTransaction).

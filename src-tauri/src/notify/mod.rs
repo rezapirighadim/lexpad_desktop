@@ -84,6 +84,9 @@ pub const COMEBACK_IDS: std::ops::RangeInclusive<u32> = 4..=7;
 /// The server's come-back note and a local one are the same message: one
 /// of them in this long is enough (the contract's topic window).
 pub const COMEBACK_WINDOW_HOURS: i64 = 48;
+/// The oldest come-back note that pops up: older ones are for the bell (on
+/// the first read after this update, rows from before it stay there).
+pub const COMEBACK_FRESH_HOURS: i64 = 48;
 /// The phone signal is read again this long before a reminder that would
 /// yield to it fires, so a phone set up since the last read is heard.
 pub const RECHECK_LEAD: Duration = Duration::from_secs(10 * 60);
@@ -210,13 +213,40 @@ pub fn effective(plan: &[Planned], signals: &Signals) -> Vec<Planned> {
 }
 
 /// When to read the phone signal again: [`RECHECK_LEAD`] before the next
-/// reminder that would yield to a phone, if one is ahead.
+/// reminder that would yield to a phone, the first such moment still ahead
+/// of `now` (a check already due is [`check_due`]'s, so the one after it,
+/// the streak nudge's after the daily reminder's, is never skipped).
 pub fn next_check(plan: &[Planned], now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     let lead = chrono::Duration::from_std(RECHECK_LEAD).ok()?;
     plan.iter()
-        .filter(|p| YIELD_IDS.contains(&p.id) && p.at > now)
+        .filter(|p| YIELD_IDS.contains(&p.id))
         .map(|p| p.at - lead)
+        .filter(|c| *c > now)
         .min()
+}
+
+/// Whether a reminder that would yield to a phone fires within
+/// [`RECHECK_LEAD`]: the phone signal is read again now.
+pub fn check_due(plan: &[Planned], now: DateTime<Utc>) -> bool {
+    let Ok(lead) = chrono::Duration::from_std(RECHECK_LEAD) else {
+        return false;
+    };
+    plan.iter()
+        .any(|p| YIELD_IDS.contains(&p.id) && p.at > now && p.at - lead <= now)
+}
+
+/// The kept plan when it is the signed-in account's own (`account`), else
+/// nothing: one learner's reminders (their count, their words) never ring
+/// for another, nor for nobody after a sign-out or an expired session.
+pub fn kept_plan<'a>(
+    plan: &'a [Notice],
+    plan_account: Option<&str>,
+    account: Option<&str>,
+) -> &'a [Notice] {
+    match (plan_account, account) {
+        (Some(a), Some(b)) if a == b => plan,
+        _ => &[],
+    }
 }
 
 /// Whether one of the web app's own come-back nudges fired lately, so the
@@ -351,6 +381,7 @@ pub fn pick(
         );
     };
     let fresh_from = now - chrono::Duration::hours(INBOX_FRESH_HOURS);
+    let comeback_from = now - chrono::Duration::hours(COMEBACK_FRESH_HOURS);
     let candidates: Vec<&InboxItem> = items
         .iter()
         .filter(|n| n.read_at.is_none())
@@ -370,6 +401,11 @@ pub fn pick(
         })
         .filter(|n| !memory.shown.contains(&n.id))
         .filter(|n| {
+            let fresh_from = if n.kind == COMEBACK_KIND {
+                comeback_from
+            } else {
+                fresh_from
+            };
             DateTime::parse_from_rfc3339(&n.created_at)
                 .map(|d| {
                     let d = d.with_timezone(&Utc);
@@ -421,12 +457,54 @@ pub fn click_path(tap_path: Option<&str>, link: Option<&str>) -> String {
         .to_owned()
 }
 
+/// The web app's pages a notification may open (the first part of the path;
+/// `""` is Today). Sign-in, connect, password, verification, unsubscribe and
+/// other one-off flows are not among them: a click (or a `lexpad://` address
+/// from anywhere on the computer) can only land on an ordinary page.
+pub const CLICK_PAGES: [&str; 26] = [
+    "",
+    "today",
+    "notifications",
+    "forms",
+    "settings",
+    "practice",
+    "session",
+    "words",
+    "notebook",
+    "kept-words",
+    "add-words",
+    "decks",
+    "games",
+    "play",
+    "lex",
+    "assistant",
+    "ai",
+    "podcasts",
+    "listen",
+    "read",
+    "guides",
+    "progress",
+    "pro",
+    "player",
+    "player-home",
+    "watch",
+];
+
 fn is_in_app_path(p: &str) -> bool {
-    p.starts_with('/')
+    let plain = p.starts_with('/')
         && !p.starts_with("//")
         && !p.contains('\\')
         && p.len() <= 512
-        && !p.chars().any(|c| c.is_whitespace() || c.is_control())
+        && !p.chars().any(|c| c.is_whitespace() || c.is_control());
+    if !plain {
+        return false;
+    }
+    let route = p.split(['?', '#']).next().unwrap_or("");
+    let first = route[1..].split('/').next().unwrap_or("");
+    CLICK_PAGES.contains(&first)
+        && !route
+            .split('/')
+            .any(|seg| seg == ".." || seg == "." || seg.contains('%'))
 }
 
 /// A send id as the contract shapes it: 26 characters `[0-9A-Za-z]`.
@@ -536,16 +614,16 @@ pub fn click_for(app: &AppHandle, key: &str) -> Click {
         return c;
     }
     if key == film::KEY {
-        let film_key = app.try_state::<AppState>().and_then(|s| {
+        let film = app.try_state::<AppState>().and_then(|s| {
             s.settings
                 .lock()
                 .ok()
-                .and_then(|s| film::clicked_key(&s.film_note, Utc::now()))
+                .and_then(|s| film::clicked(&s.film_note, Utc::now()))
         });
-        if let Some(k) = film_key {
+        if let Some((k, sid)) = film {
             return Click {
                 path: format!("{}{k}", film::PATH_PREFIX),
-                sid: None,
+                sid,
             };
         }
     }
@@ -680,7 +758,7 @@ pub fn replace_film(note: Option<&film::FilmNote>) {
             film::KEY,
             Click {
                 path: n.path.clone(),
-                sid: None,
+                sid: n.sid.clone(),
             },
         );
     }
@@ -762,10 +840,18 @@ pub async fn read_inbox(app: &AppHandle) {
         .await
         .unwrap_or_default();
     let now = Utc::now();
+    let account = state.api.user().await.map(|u| u.id);
     let (memory, kept_plan) = state
         .settings
         .lock()
-        .map(|s| (s.inbox.clone(), s.reminder_plan.clone()))
+        .map(|s| {
+            let kept = kept_plan(
+                &s.reminder_plan,
+                s.reminder_plan_account.as_deref(),
+                account.as_deref(),
+            );
+            (s.inbox.clone(), kept.to_vec())
+        })
         .unwrap_or_default();
     let ctx = PickContext {
         push_news,
@@ -796,18 +882,34 @@ pub async fn read_inbox(app: &AppHandle) {
             if let Err(e) = state.update_settings(|s| s.reminder_plan = trimmed) {
                 log::warn!("could not keep the reminder plan: {e}");
             }
-            apply_reminders(app).await;
+            apply_reminders(app, false).await;
         }
     }
 }
 
-/// Hands the system the kept plan as it stands now: the yielded reminders
-/// left out while the phone rings. Says what the page's `ReminderStatus`
-/// means: scheduled, off, denied or unsupported.
-pub async fn apply_reminders(app: &AppHandle) -> &'static str {
+/// Hands the system the kept plan as it stands now: the signed-in account's
+/// own ([`kept_plan`]), the yielded reminders left out while the phone
+/// rings. The core is the one place that decides the yield: the window hands
+/// over its whole plan, and the reminders come back here when the phone
+/// stops, with the window shut. Says what the page's `ReminderStatus` means:
+/// scheduled, off, denied or unsupported.
+///
+/// `ask`: the system's permission prompt may be shown (macOS, once), only
+/// when the learner's own action led here (`schedule_reminders` from the
+/// window); a sign-in, a sign-out, the planner and the inbox never ask.
+/// The account whose plan the system was last handed (`None`: nobody's), so
+/// the planner notices a session that ended without a sign-out (refused
+/// refresh, revoked elsewhere) and takes that learner's reminders back.
+static APPLIED_FOR: Mutex<Option<Option<String>>> = Mutex::new(None);
+
+pub async fn apply_reminders(app: &AppHandle, ask: bool) -> &'static str {
     let Some(state) = app.try_state::<AppState>() else {
         return "unsupported";
     };
+    let account = state.api.user().await.map(|u| u.id);
+    if let Ok(mut a) = APPLIED_FOR.lock() {
+        *a = Some(account.clone());
+    }
     if !enabled(app) {
         tauri::async_runtime::spawn_blocking(silence).await.ok();
         return "unsupported";
@@ -815,15 +917,22 @@ pub async fn apply_reminders(app: &AppHandle) -> &'static str {
     let kept = state
         .settings
         .lock()
-        .map(|s| s.reminder_plan.clone())
+        .map(|s| {
+            kept_plan(
+                &s.reminder_plan,
+                s.reminder_plan_account.as_deref(),
+                account.as_deref(),
+            )
+            .to_vec()
+        })
         .unwrap_or_default();
-    // Signed out, or before the first answer: the defaults keep the plan.
-    let signals = match state.api.user().await {
-        Some(u) => state.signals.current(&u.id),
-        None => Signals::default(),
-    };
+    // Before the first answer (or an old one, `signals::TRUST`): the defaults keep the plan.
+    let signals = account
+        .as_deref()
+        .map(|a| state.signals.current(a))
+        .unwrap_or_default();
     let planned = effective(&plan(&kept, Utc::now()), &signals);
-    tauri::async_runtime::spawn_blocking(move || match request() {
+    tauri::async_runtime::spawn_blocking(move || match if ask { request() } else { access() } {
         Access::Granted => {
             replace_reminders(&planned);
             "scheduled"
@@ -850,96 +959,181 @@ async fn plan_once(app: &AppHandle) -> Duration {
         return PLAN_EVERY;
     };
     let now = Utc::now();
+    let account = state.api.user().await.map(|u| u.id);
     let kept = state
         .settings
         .lock()
-        .map(|s| plan(&s.reminder_plan, now))
+        .map(|s| {
+            plan(
+                kept_plan(
+                    &s.reminder_plan,
+                    s.reminder_plan_account.as_deref(),
+                    account.as_deref(),
+                ),
+                now,
+            )
+        })
         .unwrap_or_default();
-    let check = next_check(&kept, now);
-    let due = check.is_some_and(|c| c <= now);
+    let due = check_due(&kept, now);
     let max = if due {
         // Just before it fires: read it again unless it was read a moment ago.
         Duration::from_secs(60)
     } else {
         crate::signals::EVERY
     };
-    let before = match state.api.user().await {
-        Some(u) => Some(state.signals.current(&u.id)),
-        None => None,
-    };
+    let before = account.as_deref().map(|a| state.signals.current(a));
     let after = crate::signals::fresh(&state, max).await;
-    if before != after || due {
-        apply_reminders(app).await;
+    let session_moved = APPLIED_FOR
+        .lock()
+        .map(|a| a.as_ref() != Some(&account))
+        .unwrap_or(false);
+    if before != after || due || session_moved {
+        apply_reminders(app, false).await;
     }
-    plan_film(app).await;
-    // Wake again for the next check, or at the signals' own age.
-    let next = next_check(&kept, now + chrono::Duration::seconds(1))
+    let film_wake = plan_film(app).await;
+    // Wake again for the next check or the film note's slot, else at the
+    // signals' own age.
+    let next = [next_check(&kept, now), film_wake]
+        .into_iter()
+        .flatten()
         .filter(|c| *c > now)
+        .min()
         .and_then(|c| (c - now).to_std().ok())
         .unwrap_or(PLAN_EVERY);
     next.clamp(Duration::from_secs(30), PLAN_EVERY)
 }
 
-/// Plans (or takes back) the "minutes left in {film}" note.
-pub async fn plan_film(app: &AppHandle) {
-    let Some(state) = app.try_state::<AppState>() else {
-        return;
-    };
-    let Some(media) = app.try_state::<std::sync::Arc<crate::media::MediaState>>() else {
-        return;
-    };
+/// Asks the server for the film note's slot (contract §3.1): the send id
+/// when granted, `None` when refused or unanswered (then it is not shown).
+async fn ask_slot(state: &AppState, key: &str) -> Option<Option<String>> {
+    let answer = state
+        .api
+        .request(
+            reqwest::Method::POST,
+            "/me/message-slots",
+            Some(&film::slot_request(key)),
+            false,
+        )
+        .await
+        .ok()?;
+    film::granted(&answer)
+}
+
+/// Plans (or takes back) the "minutes left in {film}" note. A note the
+/// server granted stays as the system holds it; the next one is asked for
+/// its slot [`film::SLOT_LEAD`] before it fires. Returns when to wake for
+/// that ask.
+pub async fn plan_film(app: &AppHandle) -> Option<DateTime<Utc>> {
+    let state = app.try_state::<AppState>()?;
+    let media = app.try_state::<std::sync::Arc<crate::media::MediaState>>()?;
     let now = Utc::now();
+    let account = state.api.user().await.map(|u| u.id);
     let (mut memory, kept) = match state.settings.lock() {
-        Ok(s) => (s.film_note.clone(), s.reminder_plan.clone()),
-        Err(_) => return,
+        Ok(s) => (
+            s.film_note.clone(),
+            kept_plan(
+                &s.reminder_plan,
+                s.reminder_plan_account.as_deref(),
+                account.as_deref(),
+            )
+            .to_vec(),
+        ),
+        Err(_) => return None,
     };
     let before = memory.clone();
     film::settle(&mut memory, now);
-    let on = enabled(app) && access() == Access::Granted;
-    let next = if on {
-        let signals = match state.api.user().await {
-            Some(u) => state.signals.current(&u.id),
-            None => Signals::default(),
-        };
+    // Signed out there is no budget to ask, so no note.
+    let on = enabled(app) && account.is_some() && access() == Access::Granted;
+    let films = if on {
+        crate::media::film_candidates(&media)
+    } else {
+        Vec::new()
+    };
+    // A granted note stays, while its film is still where it was.
+    let keep = memory
+        .planned
+        .as_ref()
+        .is_some_and(|p| films.iter().any(|c| c.key == p.key && c.on_disk));
+    let mut wake = None;
+    let mut handed: Option<film::FilmNote> = None;
+    if !keep {
+        memory.planned = None;
+    }
+    if on && !keep {
+        let signals = account
+            .as_deref()
+            .map(|a| state.signals.current(a))
+            .unwrap_or_default();
         let ringing = effective(&plan(&kept, now), &signals);
         let (reminder, days) = reminder_days(&ringing, &Local);
         // The reminder time is the learner's even on days it yields.
         let reminder = reminder.or_else(|| reminder_days(&plan(&kept, now), &Local).0);
-        let films = crate::media::film_candidates(&media);
-        film::plan(
-            &films,
-            &memory,
-            now,
-            Local::now().date_naive(),
-            |n| {
-                Local
-                    .from_local_datetime(&n)
-                    .earliest()
-                    .map(|d| d.with_timezone(&Utc))
-            },
-            reminder,
-            &days,
-        )
-        .map(|(c, at)| film::note(&c, at))
-    } else {
-        None
-    };
-    memory.planned = next.as_ref().map(|n| film::PlannedFilm {
-        key: n.key.clone(),
-        at: n.at.to_rfc3339(),
-    });
+        // At most two turns: a refused moment moves the plan to the next one.
+        for _ in 0..2 {
+            let choice = film::plan(
+                &films,
+                &memory,
+                now,
+                Local::now().date_naive(),
+                |n| {
+                    Local
+                        .from_local_datetime(&n)
+                        .earliest()
+                        .map(|d| d.with_timezone(&Utc))
+                },
+                reminder,
+                &days,
+            );
+            match film::step(choice.as_ref().map(|(_, at)| *at), now) {
+                film::Step::Nothing => break,
+                film::Step::WakeAt(at) => {
+                    wake = Some(at);
+                    break;
+                }
+                film::Step::AskNow => {
+                    let Some((c, at)) = choice else { break };
+                    match ask_slot(&state, &c.key).await {
+                        Some(sid) => {
+                            let note = film::note(&c, at, sid.clone());
+                            memory.planned = Some(film::PlannedFilm {
+                                key: c.key.clone(),
+                                at: at.to_rfc3339(),
+                                sid,
+                            });
+                            handed = Some(note);
+                            break;
+                        }
+                        None => memory.refused = Some(at.to_rfc3339()),
+                    }
+                }
+            }
+        }
+    }
     if memory != before {
         if let Err(e) = state.update_settings(|s| s.film_note = memory.clone()) {
             log::warn!("could not remember the film note: {e}");
-            return;
+            return wake;
         }
     }
-    let changed = memory.planned != before.planned;
-    if changed || next.is_some() {
-        tauri::async_runtime::spawn_blocking(move || replace_film(next.as_ref()))
+    // The system's copy changes only when the granted note did: a new grant
+    // is handed over, a note taken back (film moved, switch off, signed out)
+    // is removed.
+    let taken_back = before.planned.is_some() && memory.planned.is_none() && !fired(&before, now);
+    if handed.is_some() || taken_back {
+        tauri::async_runtime::spawn_blocking(move || replace_film(handed.as_ref()))
             .await
             .ok();
     }
+    wake
+}
+
+/// Whether the note `memory` held has fired by `now`.
+fn fired(memory: &film::FilmMemory, now: DateTime<Utc>) -> bool {
+    memory
+        .planned
+        .as_ref()
+        .and_then(|p| DateTime::parse_from_rfc3339(&p.at).ok())
+        .is_some_and(|at| at <= now)
 }
 
 /// Reads the inbox now and then every `INBOX_EVERY` while the app runs, and
@@ -1303,6 +1497,37 @@ mod tests {
         assert_eq!(next_check(&p, at("2026-12-04T00:00:00Z")), None);
         // A come-back nudge never yields, so it asks for no check.
         assert_eq!(next_check(&p[..1], now), None);
+        assert!(!check_due(&p, now));
+    }
+
+    #[test]
+    fn the_check_before_the_streak_nudge_is_not_skipped_by_the_one_before_it() {
+        let p = [
+            planned(1, "2026-12-03T19:00:00Z"),
+            planned(8, "2026-12-03T21:30:00Z"),
+        ];
+        // Woken for the daily reminder's check: it is due, and the next wake
+        // is the streak nudge's check, not six hours on.
+        let wake = at("2026-12-03T18:50:00Z");
+        assert!(check_due(&p, wake));
+        assert_eq!(next_check(&p, wake), Some(at("2026-12-03T21:20:00Z")));
+        let late = at("2026-12-03T18:55:00Z");
+        assert!(check_due(&p, late));
+        assert_eq!(next_check(&p, late), Some(at("2026-12-03T21:20:00Z")));
+        assert!(check_due(&p, at("2026-12-03T21:25:00Z")));
+        assert!(!check_due(&p, at("2026-12-03T21:30:00Z")), "fired");
+    }
+
+    #[test]
+    fn a_kept_plan_rings_only_for_the_account_that_made_it() {
+        let plan = [notice_at(1, "2026-12-03T19:00:00Z")];
+        assert_eq!(kept_plan(&plan, Some("u1"), Some("u1")).len(), 1);
+        assert!(
+            kept_plan(&plan, Some("u1"), Some("u2")).is_empty(),
+            "another account"
+        );
+        assert!(kept_plan(&plan, Some("u1"), None).is_empty(), "signed out");
+        assert!(kept_plan(&plan, None, Some("u1")).is_empty(), "nobody's");
     }
 
     #[test]
@@ -1366,6 +1591,30 @@ mod tests {
             ..PickContext::default()
         };
         assert!(pick(&items, &mem, elsewhere, now).0.is_empty());
+    }
+
+    #[test]
+    fn come_back_notes_older_than_two_days_never_pop() {
+        // A memory from before this update: its `since` is days old.
+        let mem = InboxMemory {
+            since: Some("2026-10-01T00:00:00Z".into()),
+            shown: vec![],
+        };
+        let now = at("2026-10-07T12:00:00Z");
+        let items = [
+            comeback_row("old", "2026-10-05T11:00:00Z", Some(true)),
+            comeback_row("fresh", "2026-10-05T13:00:00Z", Some(true)),
+            item("gift", "gift_pro", "2026-10-05T11:00:00Z"),
+        ];
+        let ctx = PickContext {
+            desktop_only: true,
+            ..PickContext::default()
+        };
+        let (show, _) = pick(&items, &mem, ctx, now);
+        let mut ids: Vec<_> = show.iter().map(|n| n.id.as_str()).collect();
+        ids.sort();
+        // Other rows keep the 72 h of before.
+        assert_eq!(ids, ["fresh", "gift"]);
     }
 
     #[test]
@@ -1504,6 +1753,29 @@ mod tests {
         ] {
             assert_eq!(click_in_args(&["Lexpad.exe", bad]), None, "{bad}");
         }
+        // Only the app's ordinary pages: no sign-in, connect or password flows.
+        for bad in [
+            "lexpad://notify/?path=%2Fauth%2Fcallback",
+            "lexpad://notify/?path=%2Freset-password%3Ft%3D1",
+            "lexpad://notify/?path=%2Fconnect-desktop",
+            "lexpad://notify/?path=%2Funsubscribe%2Fx",
+            "lexpad://notify/?path=%2Fsettings%2F..%2Fauth",
+            "lexpad://notify/?path=%2Fsettings%2F%252e%252e",
+            "lexpad://notify/?path=%2Fsettingsx",
+        ] {
+            assert_eq!(click_in_args(&["Lexpad.exe", bad]), None, "{bad}");
+        }
+        for good in [
+            "/",
+            "/?tab=1",
+            "/settings/plan",
+            "/notifications/n1",
+            "/pro#x",
+        ] {
+            assert!(is_in_app_path(good), "{good}");
+        }
+        // An inbox row pointing elsewhere opens Today.
+        assert_eq!(click_path(Some("/auth/callback"), Some("/connect")), "/");
         // The program itself is never read as a click.
         assert_eq!(click_in_args(&["lexpad://notify/?path=%2F"]), None);
     }
