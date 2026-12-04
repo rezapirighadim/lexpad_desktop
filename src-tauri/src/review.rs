@@ -23,10 +23,15 @@ use serde_json::json;
 
 use crate::state::AppState;
 
-/// The moments the server records (contract §4 `kind`).
-pub const KINDS: [&str; 7] = [
-    "session", "streak", "mastered", "words", "aiRun", "player", "card",
-];
+/// The longest moment name the server records (contract §4: `kind` is free
+/// text of at most 16 characters; the list there grows with the clients).
+pub const KIND_MAX: usize = 16;
+
+/// Whether `kind` names a moment as the contract shapes it: 1 to
+/// [`KIND_MAX`] ASCII letters (`session`, `firstCard`, `purchase`, …).
+pub fn is_kind(kind: &str) -> bool {
+    (1..=KIND_MAX).contains(&kind.len()) && kind.bytes().all(|b| b.is_ascii_alphabetic())
+}
 
 /// What `review_request` answers.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -61,10 +66,10 @@ pub fn has_store_dialog(surface: &str) -> bool {
     matches!(surface, "mas" | "msstore")
 }
 
-/// Asks, when the server allows it. `kind` is the moment, from [`KINDS`].
+/// Asks, when the server allows it. `kind` is the moment ([`is_kind`]).
 pub async fn request(app: &tauri::AppHandle, state: &AppState, kind: &str) -> Answer {
     let surface = crate::signals::surface();
-    if !KINDS.contains(&kind) {
+    if !is_kind(kind) {
         return not_asked(surface, "kind");
     }
     if !has_store_dialog(surface) {
@@ -202,12 +207,32 @@ mod tests {
     }
 
     #[test]
-    fn the_moments_are_the_contracts() {
+    fn every_moment_the_contract_names_is_taken_and_odd_ones_are_not() {
         for k in [
-            "session", "streak", "mastered", "words", "aiRun", "player", "card",
+            "session",
+            "streak",
+            "mastered",
+            "words",
+            "aiRun",
+            "purchase",
+            "firstCard",
+            "firstReview",
+            "player",
+            "card",
+            "abcdefghijklmnop",
         ] {
-            assert!(KINDS.contains(&k));
+            assert!(is_kind(k), "{k}");
         }
-        assert!(!KINDS.contains(&"mood"));
+        for k in [
+            "",
+            "abcdefghijklmnopq",
+            "first card",
+            "a1",
+            "a-b",
+            "ünï",
+            "../x",
+        ] {
+            assert!(!is_kind(k), "{k:?}");
+        }
     }
 }

@@ -20,6 +20,10 @@ use crate::api::Api;
 
 /// How long an answer is trusted before it is read again (contract §3).
 pub const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long an answer is used at all while it cannot be read again (offline,
+/// the server down): after that every signal is its safe default again, so a
+/// phone that stopped ringing long ago never keeps this computer quiet.
+pub const TRUST: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// `reviewAsk` (contract §4).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
@@ -75,14 +79,22 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// The last answer for this account, however old (the defaults without one).
+    /// The last answer for this account while it is younger than [`TRUST`]
+    /// (the defaults without one).
     pub fn current(&self, account: &str) -> Signals {
+        self.current_at(account, Utc::now())
+    }
+
+    pub fn current_at(&self, account: &str, now: DateTime<Utc>) -> Signals {
         self.last
             .lock()
             .ok()
             .and_then(|l| {
                 l.as_ref()
-                    .filter(|(_, _, who)| who == account)
+                    .filter(|(_, at, who)| {
+                        who == account
+                            && now.signed_duration_since(*at).to_std().unwrap_or_default() < TRUST
+                    })
                     .map(|(s, _, _)| s.clone())
             })
             .unwrap_or_default()
@@ -204,12 +216,19 @@ mod tests {
         c.store("u1", s.clone(), now);
         assert!(!c.stale("u1", EVERY, now + chrono::Duration::hours(5)));
         assert!(c.stale("u1", EVERY, now + chrono::Duration::hours(6)));
-        assert_eq!(c.current("u1"), s);
+        assert_eq!(c.current_at("u1", now), s);
+        // Fetches failing for a day: the old answer is no longer used.
+        assert_eq!(c.current_at("u1", now + chrono::Duration::hours(23)), s);
+        assert_eq!(
+            c.current_at("u1", now + chrono::Duration::hours(24)),
+            Signals::default(),
+            "the local plan comes back"
+        );
         // Another account signed in on this computer never reads it.
         assert!(c.stale("u2", EVERY, now));
         assert_eq!(c.current("u2"), Signals::default());
         c.clear();
-        assert_eq!(c.current("u1"), Signals::default());
+        assert_eq!(c.current_at("u1", now), Signals::default());
     }
 
     #[test]

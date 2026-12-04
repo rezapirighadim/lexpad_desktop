@@ -149,7 +149,7 @@ pub fn replace_film(note: Option<&film::FilmNote>) {
     if let Some(f) = note {
         let click = Click {
             path: f.path.clone(),
-            sid: None,
+            sid: f.sid.clone(),
         };
         schedule(&n, FILM_ID, &f.title, &f.body, f.at, &click);
     }
