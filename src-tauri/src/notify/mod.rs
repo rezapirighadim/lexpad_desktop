@@ -235,6 +235,28 @@ pub fn check_due(plan: &[Planned], now: DateTime<Utc>) -> bool {
         .any(|p| YIELD_IDS.contains(&p.id) && p.at > now && p.at - lead <= now)
 }
 
+/// What the system should hold of the reminders.
+#[derive(Debug, PartialEq)]
+pub enum Held<'a> {
+    /// This plan (the signed-in account's own).
+    Plan(&'a [Notice]),
+    /// None: the plan was another account's, or nobody is signed in.
+    Nothing,
+    /// Leave the system's reminders as they are: no plan was ever handed to
+    /// this build (an update from 0.3.x, whose own reminders the system still
+    /// holds, until the window plans again). A sign-out clears them itself.
+    Untouched,
+}
+
+/// [`Held`] for a kept plan made by `plan_account`, with `account` signed in.
+pub fn held<'a>(plan: &'a [Notice], plan_account: Option<&str>, account: Option<&str>) -> Held<'a> {
+    match (plan_account, account) {
+        (None, _) => Held::Untouched,
+        (Some(a), Some(b)) if a == b => Held::Plan(plan),
+        _ => Held::Nothing,
+    }
+}
+
 /// The kept plan when it is the signed-in account's own (`account`), else
 /// nothing: one learner's reminders (their count, their words) never ring
 /// for another, nor for nobody after a sign-out or an expired session.
@@ -338,6 +360,10 @@ pub struct InboxMemory {
     pub since: Option<String>,
     /// Ids already shown here, newest last.
     pub shown: Vec<String>,
+    /// The moment this build first read the inbox: a come-back note from
+    /// before it (an older build never popped one) stays in the bell, so an
+    /// update does not replay the last days' come-back notes.
+    pub comeback_since: Option<String>,
 }
 
 /// What `pick` needs to know besides the rows.
@@ -377,11 +403,21 @@ pub fn pick(
             InboxMemory {
                 since: Some(now.to_rfc3339()),
                 shown: memory.shown.clone(),
+                comeback_since: Some(now.to_rfc3339()),
             },
         );
     };
     let fresh_from = now - chrono::Duration::hours(INBOX_FRESH_HOURS);
-    let comeback_from = now - chrono::Duration::hours(COMEBACK_FRESH_HOURS);
+    // A come-back note pops only when under 48 h old (exactly 48 h is out)
+    // and newer than this build's first read; with no such moment yet, this
+    // read is that moment and none pops.
+    let comeback_since = memory
+        .comeback_since
+        .as_deref()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|d| d.with_timezone(&Utc))
+        .unwrap_or(now);
+    let comeback_from = (now - chrono::Duration::hours(COMEBACK_FRESH_HOURS)).max(comeback_since);
     let candidates: Vec<&InboxItem> = items
         .iter()
         .filter(|n| n.read_at.is_none())
@@ -442,6 +478,12 @@ pub fn pick(
         InboxMemory {
             since: memory.since.clone(),
             shown,
+            comeback_since: Some(
+                memory
+                    .comeback_since
+                    .clone()
+                    .unwrap_or_else(|| now.to_rfc3339()),
+            ),
         },
     )
 }
@@ -459,9 +501,11 @@ pub fn click_path(tap_path: Option<&str>, link: Option<&str>) -> String {
 
 /// The web app's pages a notification may open (the first part of the path;
 /// `""` is Today). Sign-in, connect, password, verification, unsubscribe and
-/// other one-off flows are not among them: a click (or a `lexpad://` address
+/// other one-off flows are not among them, nor `pro` (its checkout carries a
+/// token naming an account, and the server never sends it as a tap path;
+/// a plan note opens `/settings/plan`): a click (or a `lexpad://` address
 /// from anywhere on the computer) can only land on an ordinary page.
-pub const CLICK_PAGES: [&str; 26] = [
+pub const CLICK_PAGES: [&str; 25] = [
     "",
     "today",
     "notifications",
@@ -484,7 +528,6 @@ pub const CLICK_PAGES: [&str; 26] = [
     "read",
     "guides",
     "progress",
-    "pro",
     "player",
     "player-home",
     "watch",
@@ -914,18 +957,25 @@ pub async fn apply_reminders(app: &AppHandle, ask: bool) -> &'static str {
         tauri::async_runtime::spawn_blocking(silence).await.ok();
         return "unsupported";
     }
-    let kept = state
-        .settings
-        .lock()
-        .map(|s| {
-            kept_plan(
-                &s.reminder_plan,
-                s.reminder_plan_account.as_deref(),
-                account.as_deref(),
-            )
-            .to_vec()
-        })
-        .unwrap_or_default();
+    let kept = match state.settings.lock() {
+        Ok(s) => match held(
+            &s.reminder_plan,
+            s.reminder_plan_account.as_deref(),
+            account.as_deref(),
+        ) {
+            Held::Plan(p) => p.to_vec(),
+            Held::Nothing => Vec::new(),
+            // Nothing handed over yet: what the system holds stays.
+            Held::Untouched => {
+                return if access() == Access::Granted {
+                    "scheduled"
+                } else {
+                    "unsupported"
+                }
+            }
+        },
+        Err(_) => return "unsupported",
+    };
     // Before the first answer (or an old one, `signals::TRUST`): the defaults keep the plan.
     let signals = account
         .as_deref()
@@ -942,6 +992,28 @@ pub async fn apply_reminders(app: &AppHandle, ask: bool) -> &'static str {
     })
     .await
     .unwrap_or("unsupported")
+}
+
+/// The planner's longest single sleep (see `start`).
+pub const TICK: Duration = Duration::from_secs(60);
+
+/// How long to sleep next while waiting for `until`: at most [`TICK`];
+/// `None` once the wall clock has reached it.
+pub fn tick(until: DateTime<Utc>, now: DateTime<Utc>) -> Option<Duration> {
+    (until > now).then(|| (until - now).to_std().unwrap_or(TICK).min(TICK))
+}
+
+/// Whether the signed-in account is not the one the system was last handed
+/// the plan for (a session that expired or was revoked elsewhere).
+async fn session_changed(app: &AppHandle) -> bool {
+    let Some(state) = app.try_state::<AppState>() else {
+        return false;
+    };
+    let account = state.api.user().await.map(|u| u.id);
+    APPLIED_FOR
+        .lock()
+        .map(|a| a.as_ref().is_some_and(|prev| *prev != account))
+        .unwrap_or(false)
 }
 
 /// Wakes the planner now (a new plan, a sign-in, the switch).
@@ -983,6 +1055,10 @@ async fn plan_once(app: &AppHandle) -> Duration {
     };
     let before = account.as_deref().map(|a| state.signals.current(a));
     let after = crate::signals::fresh(&state, max).await;
+    // A session that changed since the last hand-over, or the first turn
+    // after start (a session may have ended while Lexpad was shut). Safe for
+    // an update from 0.3.x: with no plan handed to this build the system's
+    // reminders are left as they are (`Held::Untouched`).
     let session_moved = APPLIED_FOR
         .lock()
         .map(|a| a.as_ref() != Some(&account))
@@ -1056,6 +1132,7 @@ pub async fn plan_film(app: &AppHandle) -> Option<DateTime<Utc>> {
         .is_some_and(|p| films.iter().any(|c| c.key == p.key && c.on_disk));
     let mut wake = None;
     let mut handed: Option<film::FilmNote> = None;
+    let mut shown_now: Option<film::FilmNote> = None;
     if !keep {
         memory.planned = None;
     }
@@ -1094,13 +1171,26 @@ pub async fn plan_film(app: &AppHandle) -> Option<DateTime<Utc>> {
                     let Some((c, at)) = choice else { break };
                     match ask_slot(&state, &c.key).await {
                         Some(sid) => {
+                            // The answer may come late (a slow network, a
+                            // grace moment): a note whose time is here is
+                            // shown now, so the counted slot shows something.
+                            let granted_at = Utc::now();
+                            let at = if film::fire_now(at, granted_at) {
+                                granted_at
+                            } else {
+                                at
+                            };
                             let note = film::note(&c, at, sid.clone());
                             memory.planned = Some(film::PlannedFilm {
                                 key: c.key.clone(),
                                 at: at.to_rfc3339(),
                                 sid,
                             });
-                            handed = Some(note);
+                            if at == granted_at {
+                                shown_now = Some(note);
+                            } else {
+                                handed = Some(note);
+                            }
                             break;
                         }
                         None => memory.refused = Some(at.to_rfc3339()),
@@ -1123,6 +1213,17 @@ pub async fn plan_film(app: &AppHandle) -> Option<DateTime<Utc>> {
         tauri::async_runtime::spawn_blocking(move || replace_film(handed.as_ref()))
             .await
             .ok();
+    }
+    if let Some(n) = shown_now {
+        let click = Click {
+            path: n.path.clone(),
+            sid: n.sid.clone(),
+        };
+        tauri::async_runtime::spawn_blocking(move || {
+            show_now(film::KEY, &n.title, &n.body, &click)
+        })
+        .await
+        .ok();
     }
     wake
 }
@@ -1154,9 +1255,19 @@ pub fn start(app: &AppHandle) {
         let wake = WAKE.get_or_init(tokio::sync::Notify::new);
         loop {
             let wait = plan_once(&planner).await;
-            tokio::select! {
-                _ = tokio::time::sleep(wait) => {}
-                _ = wake.notified() => {}
+            let until = Utc::now() + chrono::Duration::from_std(wait).unwrap_or_default();
+            // Slept in short ticks against the wall clock: a timer does not
+            // run while the computer sleeps, so a wake (a film note's slot
+            // due, a reminder's check) is noticed within a tick, and so is a
+            // session that ended without a sign-out.
+            while let Some(left) = tick(until, Utc::now()) {
+                tokio::select! {
+                    _ = tokio::time::sleep(left) => {}
+                    _ = wake.notified() => break,
+                }
+                if session_changed(&planner).await {
+                    break;
+                }
             }
         }
     });
@@ -1286,6 +1397,7 @@ mod tests {
         let mem = InboxMemory {
             since: Some("2026-10-07T00:00:00Z".into()),
             shown: vec![],
+            comeback_since: Some("2026-10-07T00:00:00Z".into()),
         };
         let now = at("2026-10-07T12:00:00Z");
         let items = [
@@ -1308,6 +1420,7 @@ mod tests {
         let mem = InboxMemory {
             since: Some("2026-10-01T00:00:00Z".into()),
             shown: vec![],
+            comeback_since: Some("2026-10-01T00:00:00Z".into()),
         };
         let now = at("2026-10-07T12:00:00Z");
         let mut read = item("read", "gift_pro", "2026-10-07T11:00:00Z");
@@ -1343,6 +1456,7 @@ mod tests {
         let mut mem = InboxMemory {
             since: Some("2026-10-01T00:00:00Z".into()),
             shown: (0..SHOWN_MAX).map(|i| format!("old{i}")).collect(),
+            comeback_since: Some("2026-10-01T00:00:00Z".into()),
         };
         let now = at("2026-10-07T12:00:00Z");
         let items: Vec<_> = (0..8)
@@ -1420,6 +1534,7 @@ mod tests {
         let mem = InboxMemory {
             since: Some("2026-10-01T00:00:00Z".into()),
             shown: vec![],
+            comeback_since: Some("2026-10-01T00:00:00Z".into()),
         };
         let now = at("2026-10-07T12:00:00Z");
         for kind in PLAN_KINDS {
@@ -1568,6 +1683,7 @@ mod tests {
         let mem = InboxMemory {
             since: Some("2026-10-01T00:00:00Z".into()),
             shown: vec![],
+            comeback_since: Some("2026-10-01T00:00:00Z".into()),
         };
         let now = at("2026-10-07T12:00:00Z");
         let items = [
@@ -1599,6 +1715,7 @@ mod tests {
         let mem = InboxMemory {
             since: Some("2026-10-01T00:00:00Z".into()),
             shown: vec![],
+            comeback_since: Some("2026-10-01T00:00:00Z".into()),
         };
         let now = at("2026-10-07T12:00:00Z");
         let items = [
@@ -1618,10 +1735,83 @@ mod tests {
     }
 
     #[test]
+    fn after_an_update_no_come_back_note_from_before_pops_and_48_hours_is_out() {
+        let now = at("2026-10-07T12:00:00Z");
+        // A memory an older build wrote: no `comeback_since`.
+        let old = InboxMemory {
+            since: Some("2026-10-01T00:00:00Z".into()),
+            shown: vec![],
+            comeback_since: None,
+        };
+        let only = PickContext {
+            desktop_only: true,
+            ..PickContext::default()
+        };
+        let items = [
+            comeback_row("hour", "2026-10-07T11:00:00Z", Some(true)),
+            item("gift", "gift_pro", "2026-10-07T11:00:00Z"),
+        ];
+        let (show, next) = pick(&items, &old, only, now);
+        assert_eq!(
+            show.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            ["gift"],
+            "the come-back note from before the update stays in the bell"
+        );
+        assert_eq!(
+            next.comeback_since.as_deref(),
+            Some("2026-10-07T12:00:00+00:00")
+        );
+        // One that arrives after it pops.
+        let later = [comeback_row("new", "2026-10-07T12:30:00Z", Some(true))];
+        let (show, _) = pick(&later, &next, only, at("2026-10-07T13:00:00Z"));
+        assert_eq!(show.len(), 1);
+        // The boundary: exactly 48 h old is out, a second younger is in.
+        let mem = InboxMemory {
+            comeback_since: Some("2026-09-01T00:00:00Z".into()),
+            ..old
+        };
+        let edge = [
+            comeback_row("48h", "2026-10-05T12:00:00Z", Some(true)),
+            comeback_row("47h59", "2026-10-05T12:00:01Z", Some(true)),
+        ];
+        let (show, _) = pick(&edge, &mem, only, now);
+        assert_eq!(
+            show.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            ["47h59"]
+        );
+    }
+
+    #[test]
+    fn an_update_from_0_3_leaves_the_systems_reminders_alone() {
+        let plan = [notice_at(1, "2026-12-03T19:00:00Z")];
+        // No plan ever handed to this build: whatever 0.3.x scheduled stays.
+        assert_eq!(held(&[], None, Some("u1")), Held::Untouched);
+        assert_eq!(held(&[], None, None), Held::Untouched);
+        assert_eq!(held(&plan, Some("u1"), Some("u1")), Held::Plan(&plan[..]));
+        // Another account, or a session that ended: taken back.
+        assert_eq!(held(&plan, Some("u1"), Some("u2")), Held::Nothing);
+        assert_eq!(held(&plan, Some("u1"), None), Held::Nothing);
+    }
+
+    #[test]
+    fn the_planner_sleeps_in_short_ticks_against_the_wall_clock() {
+        let now = at("2026-12-03T12:00:00Z");
+        assert_eq!(tick(now + chrono::Duration::hours(6), now), Some(TICK));
+        assert_eq!(
+            tick(now + chrono::Duration::seconds(20), now),
+            Some(Duration::from_secs(20))
+        );
+        // The computer slept past it: no more waiting.
+        assert_eq!(tick(now, now), None);
+        assert_eq!(tick(now - chrono::Duration::hours(1), now), None);
+    }
+
+    #[test]
     fn a_come_back_note_right_after_the_local_nudge_stays_in_the_bell() {
         let mem = InboxMemory {
             since: Some("2026-10-01T00:00:00Z".into()),
             shown: vec![],
+            comeback_since: Some("2026-10-01T00:00:00Z".into()),
         };
         let now = at("2026-10-07T12:00:00Z");
         let items = [
@@ -1647,6 +1837,7 @@ mod tests {
         let mem = InboxMemory {
             since: Some("2026-10-01T00:00:00Z".into()),
             shown: vec![],
+            comeback_since: Some("2026-10-01T00:00:00Z".into()),
         };
         let now = at("2026-10-07T23:00:00Z");
         let mut plan_note = item("plan", "payment_failed", "2026-10-07T22:00:00Z");
@@ -1770,10 +1961,21 @@ mod tests {
             "/?tab=1",
             "/settings/plan",
             "/notifications/n1",
-            "/pro#x",
+            "/player/continue/x",
         ] {
             assert!(is_in_app_path(good), "{good}");
         }
+        // No checkout (it carries an account's token) from a click or a link.
+        for pro in ["/pro", "/pro/checkout?t=abc", "/pro#x"] {
+            assert!(!is_in_app_path(pro), "{pro}");
+        }
+        assert_eq!(
+            click_in_args(&[
+                "Lexpad.exe",
+                "lexpad://notify/?path=%2Fpro%2Fcheckout%3Ft%3Dabc"
+            ]),
+            None
+        );
         // An inbox row pointing elsewhere opens Today.
         assert_eq!(click_path(Some("/auth/callback"), Some("/connect")), "/");
         // The program itself is never read as a click.
