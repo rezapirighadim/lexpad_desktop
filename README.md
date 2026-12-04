@@ -387,10 +387,14 @@ CI builds no macOS (see above), so the workflow has no Apple secrets and needs n
    inside out, checks the sandbox, packages, validates with Apple and uploads. Then the macOS
    version in App Store Connect (docs/mac-app-store-owner-steps.md, step 4); the owner confirms
    Submit. The site's `.dmg` above is unchanged.
-4. Make the GitHub Release (below in CLAUDE.md, "GitHub Release") first: since 0.3.20 the landing serves the
-   installers from it (they are 61 to 119 MB with the Player's FFmpeg, over Cloudflare's 25 MiB per file). In
-   `lexpad_landing`, write the release's asset URLs, bytes and SHA-256s into `scripts/desktop-downloads.json`, the
-   redirect lines in `site/_redirects` and `site/downloads/lexpad-desktop.sha256` (landing CLAUDE.md), and the
+4. Make the GitHub Release (below in CLAUDE.md, "GitHub Release") first: the landing serves the installers
+   from our own domain, a Cloudflare R2 bucket behind downloads.lexpad.app (since 30 Nov 2026: GitHub was
+   unreachable from mainland China), with the GitHub Release as the second link. They are 61 to 132 MB with the
+   Player's FFmpeg, over Cloudflare's 25 MiB per file for the site itself. In `lexpad_landing`, run
+   `python3 scripts/desktop-mirror.py v<version> --dry-run`, then without `--dry-run` (Node 22.12 or later for
+   wrangler): it downloads the release, checks size and SHA-256, uploads the same bytes to R2, reads them back from
+   downloads.lexpad.app and writes `scripts/desktop-downloads.json`, the redirect lines in `site/_redirects` and
+   `site/downloads/lexpad-desktop.sha256` (landing CLAUDE.md). Add the
    release in the changelog. Set `DESKTOP_VERSIONS` there (the platform whose file moved) and run
    `scripts/features.py`: it also writes the desktop section of `site/version.json`, which every
    copy of the app reads about once a day to say on Today that a newer version is ready. So push

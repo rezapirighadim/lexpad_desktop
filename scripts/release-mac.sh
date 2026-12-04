@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds the macOS release on this Mac: the universal (Apple silicon + Intel)
 # Lexpad.app and .dmg against production, checks it, runs the placement smoke
-# test, and prints the .dmg's SHA-256 for the landing's downloads page.
+# test, and prints the .dmg's SHA-256 for the landing's downloads page. The landing then serves it from
+# R2: after the GitHub Release exists, run scripts/desktop-mirror.py <tag> in lexpad_landing (README, Release step 4).
 #
 #   scripts/release-mac.sh
 #   LEXPAD_SKIP_SMOKE=1 scripts/release-mac.sh    everything but the placement
