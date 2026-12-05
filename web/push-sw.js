@@ -16,6 +16,16 @@
  * src/lib/platform/pushLink.ts, which the app applies again when the tap
  * reaches it (pushSw.test.ts keeps the two in step). An external address is
  * never opened from here: it never travels in a push.
+ *
+ * Since 3 Dec 2026 (notifications work, contract §1.1) a push may also carry
+ * `sid` (the send's id, for the open beacon), `variant` and `topic` (reports
+ * only). The practice reminders replace each other under one tag, the way the
+ * phones' reminder channel does, so yesterday's unread note never stays
+ * beside today's; every other kind is tagged by its topic when it has one.
+ * A tap sends the open beacon (`POST /push/opened`, contract §1.2) before it
+ * opens the app; the API's address comes from `push-config.js`, which the
+ * build writes beside this file (vite.config.ts `pushConfig`), and is this
+ * origin when there is none (a local build behind the dev proxy).
  */
 
 /* The message an open tab receives on a tap; PUSH_TAP_MESSAGE in src/lib/platform/web.ts. */
@@ -25,6 +35,46 @@ const ICON = '/icons/icon-192.png';
 /* The small monochrome badge Android draws in the status bar: the white mark on transparent
    (logo v3, the Android app's own notification icon), never the full-colour icon. */
 const BADGE = '/icons/badge-96.png';
+/* The server's practice reminders (REMINDER_PUSH_KINDS in src/lib/platform/pushLink.ts). */
+const REMINDER_KINDS = ['daily_reminder', 'streak_nudge', 'words_back', 'streak_saved'];
+/* One tag for all of them: today's note replaces yesterday's. */
+const PRACTICE_TAG = 'lexpad-practice';
+/* The open beacon's path under the API (contract §1.2). */
+const OPENED_PATH = '/api/v1/push/opened';
+
+/* A send id as the server makes them (26 letters and digits), else ''. */
+function sendId(data) {
+  if (typeof data !== 'object' || data === null) return '';
+  return typeof data.sid === 'string' && /^[0-9A-Za-z]{26}$/.test(data.sid) ? data.sid : '';
+}
+
+/* The tag a notification is shown under, or '' for none. */
+function tagFor(payload, kind) {
+  if (REMINDER_KINDS.includes(kind)) return PRACTICE_TAG;
+  const topic = typeof payload.topic === 'string' ? payload.topic : '';
+  return /^[A-Za-z0-9:_.-]{1,64}$/.test(topic) ? topic : '';
+}
+
+/* The API's origin as the build wrote it (push-config.js), else this origin. */
+function apiBase() {
+  const written = typeof self.LEXPAD_API_URL === 'string' ? self.LEXPAD_API_URL : '';
+  return (written === '' ? self.location.origin : written).replace(/\/+$/, '');
+}
+
+/* Fire and forget: the server answers 204 whatever it is sent. */
+function sendOpened(sid) {
+  if (sid === '' || typeof fetch !== 'function') return Promise.resolve();
+  return fetch(apiBase() + OPENED_PATH, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sid, platform: 'web' }),
+    keepalive: true,
+    credentials: 'omit',
+  }).then(
+    () => undefined,
+    () => undefined,
+  );
+}
 
 function safePath(link) {
   if (typeof link !== 'string') return '/';
@@ -64,14 +114,24 @@ self.addEventListener('push', (event) => {
   const body = typeof payload.body === 'string' ? payload.body : '';
   const link = tapPath(payload);
   const kind = typeof payload.kind === 'string' ? payload.kind : '';
+  const sid = sendId(payload);
+  const tag = tagFor(payload, kind);
+  const options = {
+    body,
+    icon: ICON,
+    badge: BADGE,
+    data: sid === '' ? { link, kind } : { link, kind, sid },
+  };
+  if (tag !== '') {
+    options.tag = tag;
+    // A new day's reminder replaces yesterday's unread one and still rings (review F4, 4 Dec
+    // 2026): a learner who missed a day hears it again. The same topic a second time (a repeat
+    // of one note) stays quiet.
+    options.renotify = tag === PRACTICE_TAG;
+  }
   event.waitUntil(
     Promise.all([
-      self.registration.showNotification(title, {
-        body,
-        icon: ICON,
-        badge: BADGE,
-        data: { link, kind },
-      }),
+      self.registration.showNotification(title, options),
       // Tell any open tab, so the bell on Today shows the dot at once. The
       // string matches PUSH_RECEIVED_MESSAGE in src/lib/platform/web.ts.
       self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
@@ -84,22 +144,30 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const link = tapPath(event.notification.data);
+  // The beacon starts first but is not waited for before the app opens: a
+  // browser lets a worker focus or open a window only for a short time after
+  // the click (Firefox about a second), and a slow network must never cost
+  // the learner the tap. keepalive and waitUntil keep it going (contract §1.2).
+  const beacon = sendOpened(sendId(event.notification.data));
   event.waitUntil(
-    (async () => {
-      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
-      if (open) {
-        // The app routes the link itself, so a tab that is already open keeps
-        // its state instead of reloading.
-        await open.focus();
-        // The push's kind goes with it, so the app counts the open per kind (push.open).
-        const kind = tapKind(event.notification.data);
-        open.postMessage(
-          kind === '' ? { type: PUSH_TAP_MESSAGE, link } : { type: PUSH_TAP_MESSAGE, link, kind },
-        );
-        return;
-      }
-      await self.clients.openWindow(new URL(link, self.location.origin).href);
-    })(),
+    Promise.all([
+      beacon,
+      (async () => {
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        const open = windows.find((client) => new URL(client.url).origin === self.location.origin);
+        if (open) {
+          // The app routes the link itself, so a tab that is already open keeps
+          // its state instead of reloading.
+          await open.focus();
+          // The push's kind goes with it, so the app counts the open per kind (push.open).
+          const kind = tapKind(event.notification.data);
+          open.postMessage(
+            kind === '' ? { type: PUSH_TAP_MESSAGE, link } : { type: PUSH_TAP_MESSAGE, link, kind },
+          );
+          return;
+        }
+        await self.clients.openWindow(new URL(link, self.location.origin).href);
+      })(),
+    ]),
   );
 });
