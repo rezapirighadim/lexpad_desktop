@@ -1,0 +1,1 @@
+var e=2e3;function t(e,t,n){let r=Math.max(0,Math.floor(n/10)*10);return`${e}/t/${t}/${String(r*1e3)}.jpg`}export{t as n,e as t};
