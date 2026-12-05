@@ -1,0 +1,1 @@
+import{Ln as e,jn as t}from"./session-CIFFl2-a.js";function n(){return e().lexTab21}function r(){let n=e().lexTab21,r=t();return n&&!r}export{n,r as t};
