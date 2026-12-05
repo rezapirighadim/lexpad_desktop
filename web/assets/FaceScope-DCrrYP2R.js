@@ -1,0 +1,1 @@
+import{t as e}from"./react-C2n29pNr.js";import{t}from"./textAttrs-Da2J3OPw.js";import{t as n}from"./scope-BRLJXe2E.js";var r=e();function i({notebook:e,children:i}){let a=n(e);return(0,r.jsx)(t.Provider,{value:a,children:i})}export{i as t};
