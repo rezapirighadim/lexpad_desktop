@@ -395,9 +395,37 @@ pub fn open_lexpad(
     Ok(())
 }
 
-/// A video the Player should play once it listens (a Continue watching card
-/// on the Watch page): the engine's file id, never a path.
-static PLAY: Mutex<Option<String>> = Mutex::new(None);
+/// A film the Player should play once it listens (a card on the Player tab):
+/// the engine's file id (never a path), and where to start when the page
+/// asked for a place ("Start over": 0), else where it stopped.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Play {
+    pub file_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
+}
+
+static PLAY: Mutex<Option<Play>> = Mutex::new(None);
+
+/// The event an open film window hears for a film to play: `player:play`
+/// with the bare file id (pages before "Start over"), and `PLAY_EVENT` with
+/// the whole `Play`. A page listens to one of the two.
+pub const PLAY_EVENT: &str = "player:play-film";
+
+/// The farthest start a page may ask for, in seconds: a week, far past any
+/// film, so only nonsense is refused.
+const AT_MAX: f64 = 7.0 * 24.0 * 3600.0;
+
+/// A start the page asked for (`open_player`'s `at`): absent, or finite seconds
+/// from 0 to `AT_MAX`.
+pub fn check_at(at: Option<f64>) -> Result<Option<f64>, String> {
+    match at {
+        None => Ok(None),
+        Some(a) if a.is_finite() && (0.0..=AT_MAX).contains(&a) => Ok(Some(a)),
+        Some(_) => Err("not a start".into()),
+    }
+}
 
 /// How long the Player's page has to finish closing (its `onCloseRequested`
 /// saves where the video was, then `destroy()`s the window) before the core
@@ -585,14 +613,27 @@ pub fn open_through(
     file_id: Option<String>,
     door: Option<Door>,
 ) -> Result<(), String> {
+    open_through_at(app, pick, file_id, None, door)
+}
+
+/// `open_through`, with where the film starts (`at`, checked by `check_at`).
+pub fn open_through_at(
+    app: &AppHandle,
+    pick: bool,
+    file_id: Option<String>,
+    at: Option<f64>,
+    door: Option<Door>,
+) -> Result<(), String> {
     if let Some(id) = file_id {
         if !is_file_id(&id) {
             return Err("not a file id".into());
         }
+        let play = Play { file_id: id, at };
         if app.get_webview_window(LABEL).is_some() {
-            let _ = app.emit_to(LABEL, "player:play", id);
+            let _ = app.emit_to(LABEL, "player:play", play.file_id.clone());
+            let _ = app.emit_to(LABEL, PLAY_EVENT, play);
         } else if let Ok(mut p) = PLAY.lock() {
-            *p = Some(id);
+            *p = Some(play);
         }
         open(app, Opened::App, door);
         return Ok(());
@@ -632,22 +673,37 @@ pub fn pick_in_core(app: &AppHandle, door: Option<Door>) {
 /// The Player, from Lexpad's window (the Player tab, Today's card, ⌘2 /
 /// Ctrl+2): to play `file_id` (an id the engine gave), else by `route`: with
 /// `pick` the Open panel (the core's, or the film window's own while a film
-/// is open), without it the film window forward or the Player tab. `from` is
-/// the page's door (`Door::page_may_name`).
+/// is open), without it the film window forward or the Player tab. `at`
+/// (seconds, with `file_id`) is where the film starts ("Start over": 0);
+/// absent, where it stopped. `from` is the page's door (`Door::page_may_name`).
 #[tauri::command]
 pub fn open_player(
     app: AppHandle,
     pick: Option<bool>,
     file_id: Option<String>,
+    at: Option<f64>,
     from: Option<String>,
 ) -> Result<(), String> {
     let door = page_door(from.as_deref())?;
-    open_through(&app, pick == Some(true), file_id, door)
+    let at = check_at(at)?;
+    open_through_at(&app, pick == Some(true), file_id, at, door)
 }
 
-/// The page asks once, when it starts listening, for a video it should play.
+/// The page asks once, when it starts listening, for a video it should play
+/// (the bare file id: pages before "Start over").
 #[tauri::command]
 pub fn player_take_play() -> Option<String> {
+    take_play().map(|p| p.file_id)
+}
+
+/// The same, with where it starts: `{ fileId, at? }`. One pending film,
+/// whichever of the two the page asks.
+#[tauri::command]
+pub fn player_take_film() -> Option<Play> {
+    take_play()
+}
+
+fn take_play() -> Option<Play> {
     PLAY.lock().ok().and_then(|mut p| p.take())
 }
 
@@ -1250,6 +1306,29 @@ mod tests {
         assert_eq!(lexpad_after_film(true), None);
         // The path is one the window may open (the web app's own check).
         assert!(crate::commands::app_path(main_window::WATCH).is_some());
+    }
+
+    #[test]
+    fn a_start_is_finite_seconds_from_zero() {
+        assert_eq!(check_at(None), Ok(None));
+        assert_eq!(check_at(Some(0.0)), Ok(Some(0.0)));
+        assert_eq!(check_at(Some(383.5)), Ok(Some(383.5)));
+        for bad in [-1.0, f64::NAN, f64::INFINITY, AT_MAX + 1.0] {
+            assert!(check_at(Some(bad)).is_err(), "{bad}");
+        }
+        // The page reads `{ fileId, at? }`.
+        let v = serde_json::to_value(Play {
+            file_id: "a1".into(),
+            at: Some(0.0),
+        })
+        .unwrap();
+        assert_eq!(v, serde_json::json!({ "fileId": "a1", "at": 0.0 }));
+        let v = serde_json::to_value(Play {
+            file_id: "a1".into(),
+            at: None,
+        })
+        .unwrap();
+        assert_eq!(v, serde_json::json!({ "fileId": "a1" }));
     }
 
     #[test]

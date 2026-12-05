@@ -932,6 +932,7 @@ pub fn run() {
             player_window::player_on_top,
             player_window::player_buttons,
             player_window::player_take_play,
+            player_window::player_take_film,
             player_window::player_context_menu,
             player_window::player_copy_text,
             player_window::player_home,

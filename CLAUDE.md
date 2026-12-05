@@ -405,7 +405,10 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
   each page answers Ctrl+1 / Ctrl+2 (`open_window`): ⌘2 brings the film window forward, or with
   no film opens the Player tab. Files opened from the system and drops on either window open the
   film window. The Player tab may call `player_home` and `player_home_note_seen` (main.json) for
-  the one-time note, which moved there.
+  the one-time note, which moved there. `open_player({ fileId, at? })`: `at` (seconds, finite, 0 to a week;
+  `check_at`) is where the film starts ("Start over": 0), absent where it stopped. The film window
+  gets it as `player_take_film` / `player:play-film` `{ fileId, at? }`; `player_take_play` /
+  `player:play` (the bare id) stay for pages from before.
 - **The Player's doors to Lexpad say so** (uiux `2026-11-16-player-polish` §4, owner-approved
   16 Nov 2026): `open_lexpad` takes an optional `from` (the Player's door: `topbar`,
   `home_card`, `words`, `key`…; checked by `main_window::Arrival::new`, short lower-case names

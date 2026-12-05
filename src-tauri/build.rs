@@ -114,6 +114,7 @@ fn main() {
             "player_on_top",
             "player_buttons",
             "player_take_play",
+            "player_take_film",
             "player_context_menu",
             "player_copy_text",
             "set_open_at",
