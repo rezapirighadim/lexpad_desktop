@@ -1,1 +1,0 @@
-import{t as e}from"./react-C2n29pNr.js";import{i as t}from"./i18n-ew1cgiWC.js";import{t as n}from"./InfoButton-DNmSHStz.js";var r=e();function i({onWord:e}={}){return(0,r.jsx)(n,{label:t(`info.stages.about`),title:t(`info.stages.title`),lines:[t(`info.stages.info1`),t(`info.stages.info2`),t(`info.stages.info3`)],...e===void 0?{inRow:!0}:{onWord:e}})}export{i as t};
