@@ -111,3 +111,14 @@ etaSeconds?: number }` while a transcode runs, so the processing screen can say 
   answers its 320 px frame, so nothing breaks. Wanted: honour `w` (snapped to a few sizes, at most
   the film's own width, cached per size), so the hero is sharp. The spec also asks for letterbox
   bars cropped (a film with black bars baked in): `cropdetect` once per file would do it.
+
+## The Player tab v3 (5 Dec 2026, uiux 2026-12-05-desktop-player-tab-v3 §7)
+
+- `media_recent({ limit? })`: absent is 8; the Player tab passes 2000 (the whole history). New field
+  `cover?: string` (lexmedia `/c/<key>/<ms>.jpg`, a still at the stop up to 1920 px), also on a
+  `missing: true` entry when a frame was kept. `missing` stays the one "file still there" flag (no
+  `present`). `main.json` no longer gets streams over lexmedia, only pictures.
+- `media_relink({ key }) -> null | { entry: RecentEntry, same: boolean }` (Lexpad's window only):
+  the core's Open panel, the film's type first; place, choices and kept frame move with the entry.
+- The film window exists only while a film is open; `open_player({ pick: true })` with no film is
+  the core's Open panel; closing the film window brings Lexpad's window forward on `/watch`.

@@ -96,6 +96,8 @@ docs/windows-manual-test.md      the Windows checklist, since Windows cannot run
 src-tauri/src/media/             the video player's media engine (see "The video player's engine" below)
 src-tauri/src/media/commands.rs  the player's commands (typed for the page in src/lib/media/api.ts)
 src-tauri/src/media/bookmarks.rs the Mac App Store build's security-scoped bookmarks for Continue watching (tested)
+src-tauri/src/media/history.rs   the history as the windows list it (`media_recent`), "Find the file…" (`media_relink`), removing (tested, measured)
+src-tauri/src/media/covers.rs    the Player tab's covers: a still at the stop up to 1920 px, kept on disk by resume key (tested)
 src-tauri/src/word_queue.rs      words saved before they can reach the account (signed out, offline), sent after sign-in (tested)
 src-tauri/src/player_dev.rs      the engine's development page's window, only with `--features player-dev` (never shipped)
 src/lib/media/                   the page side: api.ts (typed commands), stream.ts (MSE), cues.ts (subtitle timing, tested)
@@ -103,11 +105,11 @@ src/player-dev.html, player-dev/ the development page (LEXPAD_PLAYER_DEV=1 + fea
 src-tauri/src/player_window.rs   the Lexpad Player's window (the web app's /player), the mini player, its Windows taskbar button, the doors (tested)
 src-tauri/src/video_hint.rs      the shortcut card's hint when a video app is in front: the apps' names, once per app per 14 days, 3 in all (tested)
 src/panel/watch.ts               the panel's "Watch a video…" / "Continue {title}" row (tested); src/lib/videoTitle.ts is lexpad_front's title parser, keep them identical
-src-tauri/src/app_menu.rs        the two windows: where Lexpad opens, ⌘1 / ⌘2, the macOS menu bar's Playback, Subtitles and Window menus (tested)
+src-tauri/src/app_menu.rs        the two windows: where Lexpad opens, ⌘1 / ⌘2, the macOS menu bar's Playback, Subtitles and Window menus, greyed with no film (tested)
 src-tauri/src/line_tools.rs      the Player's Say it back needs: the webview's microphone answer, the privacy settings by name (tested)
 src-tauri/Lexpad.entitlements    the dmg's one entitlement, the microphone (hardened runtime; mas_bundle.rs tests it)
-src-tauri/src/launch.rs          the launch table A–G (`first_window`, tested): Player home unless the learner chose Today
-src-tauri/src/clip.rs            Player home's one-minute clip: its languages, the two tracks it plays with, staging (tested)
+src-tauri/src/launch.rs          the launch table A–G (`first_window`, tested): Lexpad's Player tab unless the learner chose Today (Home)
+src-tauri/src/clip.rs            the bundled one-minute clip: its languages, the two tracks it plays with, staging (tested)
 src-tauri/clip/                  the clip (Tears of Steel, CC BY 3.0, CREDITS.txt) and its official subtitles, bundled as resources
 src-tauri/fixtures/settings/     settings.json as 0.2.4 and 0.3.29 wrote them, for the migration tests
 docs/player-dock-icon.md         why the Player shares Lexpad's Dock tile on macOS (phase 1)
@@ -247,7 +249,10 @@ page written by us (designed separately); this repository holds the engine.
   with B-frames put the picture 83 ms after the sound up to 0.3.39
   (`engine_tests::picture_and_sound_start_together_with_b_frames`). A run holds at most 48 MB the
   page has not pulled, then FFmpeg waits (back-pressure). Only the player windows are answered.
-  The CSP's `connect-src` and `media-src` allow this scheme; nothing else was opened.
+  `/c/<key>/<ms>.jpg` is a history entry's cover (`covers.rs`, below). Lexpad's window is answered
+  pictures only (`/t/`, `/c/`, its Player tab); the streams (`/f/`, `/s/`) only the windows that
+  play (`protocol::may_load`, tested). The CSP's `connect-src`, `img-src` and `media-src` allow this
+  scheme; nothing else was opened.
 - **Files by id only.** The core grants what the learner dropped (Tauri's drag-drop event),
   chose (the dialog plugin, called from the core: no window has its commands) or opened with
   Lexpad, plus the videos and subtitles beside a granted video (episodes, matched subtitles).
@@ -261,12 +266,39 @@ page written by us (designed separately); this repository holds the engine.
   owner-approved 2 Dec 2026; entitlement `com.apple.security.files.bookmarks.app-scope`, MAS only).
   The sandbox reads a film only while the learner's choice is alive, so each film opened (Open
   panel, drop, Open With) gets an app-scoped security bookmark kept with its history entry
-  (`resume::Entry::bookmark`, base64; only while "Remember recent files" is on). Listing Continue
-  watching resolves it (a moved film is found, `Resume::moved_quietly`, which keeps the order; a stale
-  one is made again) and reads the file inside a short access; `media_open` starts the access
+  (`resume::Entry::bookmark`, base64; only while "Remember recent files" is on). Listing the
+  history (`history.rs`) stats the plain path first and resolves the bookmark only when that fails
+  (after a relaunch the sandbox refuses it): a moved film is found (`Resume::moved_quietly_all`, one
+  write for the whole listing, which keeps the order; a stale one is made again), and the file is
+  read inside a short access. Each bookmark is resolved once a run (`Bookmarks::learn`, the URL and
+  the path kept; `relearn` when the remembered place no longer answers), and the Mac App Store copy
+  lists the whole history once in the background at start (`MediaState::warm_up`), since resolving
+  is slow: measured 5 Dec 2026 on this Mac, headless with the real NSURL bookmarks, a relaunch's
+  first listing of 2000 films takes 6–9 s (about 3–4 ms a bookmark, the system's own work: threads
+  did not divide it), 40 films about 0.17 s; the next listing 0.12 s for 2000; every one of 40 films
+  moved 0.3 s. The dmg's and Windows' plain listing: 2000 films 25–50 ms, 40 films about 1 ms
+  (`history::tests`). `media_open` starts the access
   (counted) and the session's close ends it (`MediaState::close_session`, and on a failed open);
-  a Continue watching frame reads inside its own access (`protocol::thumb`). Removing a film from
-  the history (or clearing it) deletes its bookmark. The dmg and Windows keep none (`config::MAS`).
+  a Continue watching frame reads inside its own access (`protocol::thumb`), and so does a cover.
+  Removing a film from the history (or clearing it) deletes its bookmark. The dmg and Windows keep
+  none (`config::MAS`).
+- **The history for the Player tab** (uiux `2026-12-05-desktop-player-tab-v3` §3, §7).
+  `media_recent({ limit? })`: absent is the panel's 8 (`history::RECENT_DEFAULT`), the Player tab
+  asks 2000 (`resume::MAX_ENTRIES`); off the main thread, one listing at a time, never a file's
+  contents. `missing` is the one "file still there" flag. `cover` is the still at the stop, up to
+  1920 px wide (`/c/<key>/<ms>.jpg`): made by FFmpeg while the film can be read (through the
+  frames' gate), and kept on disk by the resume key (`media-covers/<key>/<ms>.jpg`, one frame an
+  entry, at most `covers::KEPT_MAX` entries, the newest), made also as a film window's session
+  closes (`media_close`, `STOP_FRAME_AFTER`); a moved or deleted film lists the kept frame (none if
+  none was made: never a stand-in). Removing an entry or clearing the history deletes its frame;
+  entries the history dropped lose theirs at start. `thumb` (320 px) stays for older callers.
+- **"Find the file…"** (`media_relink(key)`, Lexpad's window only): the core shows the Open panel
+  (the film's own type first, "All files" second; on macOS the videos second), in the folder the
+  film was in when it is still there; cancel is `null`. A chosen video takes the entry over
+  (`Resume::relink`: place, watched, audio and subtitle choices and offsets, the kept frame; a new
+  key when its name or size differ, the old key's data moved across; the list's order kept; a new
+  bookmark in the Mac App Store build) and answers `{ entry, same }`, `same` when it is the very
+  file (the same resume key).
   Nothing asks the learner anything. `bookmarks::tests` holds the rules with a fake system and
   checks the real NSURL bookmarks headless (a moved film found, a deleted one gone).
 - **Subtitles are ours** (`media/subs/`): SRT, WebVTT, ASS/SSA (basic styling kept), mov_text
@@ -347,23 +379,33 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
 `web/` like the rest; this repository holds its window and the app's structure around it (spec
 `uiux/specs/2026-10-25-video-player.md` §2, §13, §24).
 
-- **Two windows, one app.** Lexpad's window (learning) and the Player (`player_window.rs`, label
-  `player`): the same bundled build, configuration script, navigation lock and session rule as
-  Lexpad's window, started on `#/player` by its initialization script (`?from=app|file|pick`
-  says how it was opened). Frameless: on macOS the traffic lights sit at (18, 18) over the page
+- **Two windows, one app; the film window only with a film** (owner 5 Dec 2026, one-window model,
+  `uiux/2026-12-05-desktop-one-window/round-2/spec.md` §1). Lexpad's window (learning, with its
+  Player tab `/watch`) and the film window (`player_window.rs`, label `player`), which exists only
+  while a film is open: there is no "Player home" any more. Nothing opens it empty
+  (`player_window::route`, tested): a way in with `pick` and no film shows the Open panel from the
+  core (`pick_in_core`) and opens the window only for a chosen video (a subtitle alone opens
+  nothing); with no `pick` and no film it brings Lexpad's window forward on `/watch`; with a film
+  open, `pick` asks the film window's own dialog as before. When it closes (its close button, the
+  end summary's Done, the page's `destroy()`) and the app is not quitting, Lexpad's window comes
+  forward (opened if closed) on `/watch` (`lexpad_after_film`, tested). It uses the same bundled
+  build, configuration script, navigation lock and session rule as Lexpad's window, started on
+  `#/player` by its initialization script (`?from=app|file|pick` says how it was opened). Frameless: on macOS the traffic lights sit at (18, 18) over the page
   and hide with the player's chrome (`player_buttons`); on Windows the page draws the caption
   buttons. 72% of the work area at 16:9, its place remembered (`player_window` in settings.json).
   The mini player is the same window made 448×252 and kept on top, in the screen's corner, and
   back again (one decoder, one stream). Full screen is the system's (macOS space, Windows
   borderless).
-- **Each opens the other.** The learning window's Player page (its rail's "Player", second
-  under Today since 0.3.20; the route is still `/watch`) and Today's "Learn from what you
-  watch" card open the Player (`open_player`, with `pick` for the file dialog or a Continue
+- **Each opens the other.** The learning window's Player tab (its rail's "Player", second
+  under Today since 0.3.20; the route is `/watch`) and Today's "Learn from what you
+  watch" card open the film window (`open_player`, with `pick` for the Open panel or a Continue
   watching `file_id`; Ctrl+O on Windows, the menu's ⌘O on macOS);
-  the Player's "Lexpad" button and "See it in your notebook" open the learning window at a
+  the film window's "Lexpad" button and "See it in your notebook" open the learning window at a
   checked app path (`open_lexpad`). ⌘1 / ⌘2 are the Window menu's items on macOS; on Windows
-  each page answers Ctrl+1 / Ctrl+2 (`open_window`). Files opened from the system and drops on
-  either window open the Player.
+  each page answers Ctrl+1 / Ctrl+2 (`open_window`): ⌘2 brings the film window forward, or with
+  no film opens the Player tab. Files opened from the system and drops on either window open the
+  film window. The Player tab may call `player_home` and `player_home_note_seen` (main.json) for
+  the one-time note, which moved there.
 - **The Player's doors to Lexpad say so** (uiux `2026-11-16-player-polish` §4, owner-approved
   16 Nov 2026): `open_lexpad` takes an optional `from` (the Player's door: `topbar`,
   `home_card`, `words`, `key`…; checked by `main_window::Arrival::new`, short lower-case names
@@ -381,7 +423,7 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
   `tray` (the panel's Watch row, the tray menu's Open a video…), `watch`, `today_card`,
   `first_five` (the learning window's Player page and Today's cards), `popup_hint` (the card's
   video hint), `drop` (a file dropped on the learning window), `file` (Open
-  with, a file association, the arguments, Player home's clip), `menu` (⌘O, Window → Player, Ctrl+2). The core
+  with, a file association, the arguments, the bundled clip), `menu` (⌘O, Window → Film, Ctrl+2). The core
   says it in the route (`door=<door>`) when it makes the window, or as `player:door` when it
   brings the window forward from behind; a Player already in front hears nothing. The page
   sends it on (`player.window {from}`). `open_player`'s `from` takes only the learning window's
@@ -402,20 +444,27 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
   that opened Lexpad is the only window (B; decided `FIRST_WINDOW_GRACE` after
   `RunEvent::Ready`, because macOS hands the file over as `RunEvent::Opened` after `setup`);
   started by the login item (`--login`, the autostart's argument; the Store's StartupTask
-  activation) nothing, or Lexpad's window when Settings asks for it (F); `--player` (the Start
-  menu's "Lexpad Player", a pinned Player button) the Player (G); otherwise Player home,
-  signed in or out (A, C, D, E), unless a signed-in learner chose Today under Settings → This
-  computer → "When I open Lexpad" (`open_at`). The Dock and a second launch ask the same table
-  (`open_again`). The Settings window never opens by itself.
+  activation) nothing, or Lexpad's window at Home when Settings asks for it (F); `--player` (the
+  Start menu's "Lexpad Player", a pinned Player button) Lexpad's window on its Player tab (G);
+  otherwise Lexpad's window on its Player tab (`/watch`), signed in or out (A, C, D, E; signed out
+  it shows its own signed-out screen), unless a signed-in learner chose Today under Settings →
+  This computer → "When I open Lexpad" (`open_at`), which means Home (`/`) now. The Player tab
+  opens in Lexpad's own window even for a learner who prefers the browser (it plays this
+  computer's files); Home follows that preference. The Dock and a second launch ask the same table
+  (`open_again`). The Settings window never opens by itself, nor the film window.
 - **"When I open Lexpad" tells a choice from the default** (`open_at_set`, written only by
   `set_open_at`). A settings file from 0.3.29 or older always held `openAt`, so only a value
   other than its old default `leftOff` can have been chosen: `settings::migrate` keeps `today`
   and `player` as chosen, and turns a missing or `leftOff` value into the Player with
-  `player_home_note`, the page's one-time "Lexpad now opens on the Player. Prefer Today?" note
-  (`player_home` says it is due, `player_home_note_seen` ends it). Tested on saved files in
-  `fixtures/settings`.
-- **Player home's one-minute clip** (`clip.rs`, owner QB2): one minute of Tears of Steel (CC BY
-  3.0; the credit is in `clip/CREDITS.txt`, on the page and in About) with the film's official
+  `player_home_note`, the one-time "Lexpad now opens on the Player. Prefer Today?" note, shown
+  on the Player tab since 5 Dec 2026 (`player_home` says it is due, `player_home_note_seen` ends
+  it; both names kept). The words stay `today` / `player`: old files read as before. Tested on
+  saved files in `fixtures/settings`.
+- **The bundled one-minute clip** (`clip.rs`, owner QB2; shown on Player home until 5 Dec 2026):
+  one minute of Tears of Steel (CC BY 3.0; the credit is in `clip/CREDITS.txt`, on the page and in
+  About, "Tears of Steel (CC BY 3.0), Blender Foundation | mango.blender.org.", which also covers
+  the Player tab's 2.4 s demo; the demo and its stills ship in the bundled web build, `web/player/`,
+  played from `'self'`/`blob:`, which the CSP allows) with the film's official
   subtitles in 20 languages, shipped in the resources (`bundle.resources`; the MSIX copies
   `clip/` beside the exe). `player_home` lists the languages; the page picks the learner's
   (system language, then time zone, else French) and `player_open_clip` stages the film in the
@@ -425,6 +474,10 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
   Player its own taskbar button (AppUserModelID `Lexpad.Player`, `taskbar::own_button`).
 - **The menu bar mirrors the Player's keys** (File → Open Video… ⌘O, Playback, Subtitles) with
   no bare-key accelerators: a menu item with a plain key would be taken from every text field.
+  The Window menu is Lexpad ⌘1 and Film ⌘2; Playback, Subtitles and Film are greyed while no film
+  is open (`app_menu::film_menus`, set as the film window opens and closes; tested), so with no
+  film ⌘2 reaches the page, whose own key asks `open_window('player')`: the Player tab. ⌘O with no
+  film shows the core's Open panel. "Home ⇧⌘H" is gone with Player home.
   Each item sends its command to the Player (`player:menu`); the page owns the keys. Playback's
   line tools (Type What You Hear, Type Every Line, Say It Back, Say Every Line Back) have no
   accelerator at all: ⌥T / ⌥S would take "†" / "ß" from every text field. The page keeps the two
@@ -445,15 +498,15 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
 - **Windows 11 draws no border round the Player** (`taskbar::no_border`, `DWMWA_BORDER_COLOR`
   none): its accent border was a faint blue line at the foot of the black window. The shadow
   and the rounded corners stay.
-- **No Start window** (retired 8 Nov 2026, owner QB4): the first launch is Player home, whose
-  first-run card says what the Start window said ("Watch. Click a word. Keep it.", Open a
+- **No Start window** (retired 8 Nov 2026, owner QB4): the first launch was Player home (Lexpad's
+  Player tab since 5 Dec 2026), whose first-run card said what the Start window said ("Watch. Click a word. Keep it.", Open a
   video…, Continue with Google / Apple, the film's CC BY 3.0 credit) and works signed out. What
   the learner does still sets `focus` (`launch::focus_after_video`); `learn` and `both` written
   by the Start window are kept. One sign-in wording everywhere: "Sign in…", "Not signed in",
   "Opens your browser. Lexpad never sees your password."
 - **Every sign-in reaches a notebook** (admin audit, 9 Nov 2026: a third of the desktop sign-ups
   ended with none). The web app's first run (two languages and a first word) is the only place a
-  notebook is made. Signed in from the Player (where most sign-ins start since Player home), the
+  notebook is made. Signed in from the film window (where most sign-ins started under Player home), the
   card, the panel or the small Settings window with an account that has no notebook, `connect`
   opens Lexpad's window on that first run (`launch::opens_setup_after_sign_in`), and so does a Mac
   sign-in finished after a restart (`resume_sign_in`, caller `launch::RESUMED`); the card, the panel and Settings say "Your notebook is not
@@ -473,7 +526,7 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
   and `scripts/msix-smoke.ps1` requires exactly one.
 - **Capabilities.** `player.json` grants the Player the engine, the words queue, the card's
   calls, the API proxy and its own window's controls; `main.json` keeps of the engine only what
-  the Player page and Settings → Video player read.
+  the Player tab and Settings → Video player read, plus `media_relink` (its "Find the file…").
 - **Engine requests** go in `NOTES-player-ui.md`, never as edits to `src-tauri/src/media/`.
 
 ## Back, visibility, starting the voice and drops (next release, uiux 2026-11-29-desktop-next)
@@ -486,7 +539,7 @@ every key and button; the core forwards nothing it does not have to.
   - macOS, WKWebView: the mouse's back and forward buttons arrive as `pointerdown`/`mousedown`/
     `pointerup`/`mouseup`/`auxclick` with `button` 3 and 4 (middle is 1); ⌘[ arrives as
     `keydown` `{metaKey, key: "[", code: "BracketLeft"}`; ⌥← as `{altKey, key: "ArrowLeft"}`.
-    No menu item holds ⌘[ (app_menu.rs: the only accelerators are ⌘O, ⌘,, ⌘1, ⌘2, ⇧⌘H and the
+    No menu item holds ⌘[ (app_menu.rs: the only accelerators are ⌘O, ⌘,, ⌘1, ⌘2 and the
     system's), WKWebView does no back navigation of its own (`allowsBackForwardNavigationGestures`
     is off), so nothing else happens. Probed headlessly on macOS 26 (29 Nov 2026) with a
     WKWebView in a window never shown on screen and synthesised NSEvents. Many mouse drivers
