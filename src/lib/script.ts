@@ -55,7 +55,7 @@ const SCRIPTS: Record<string, Script> = {
   fa: 'arabic',
   ur: 'arabic',
   ps: 'arabic',
-  ku: 'arabic',
+  // ku is Kurmanji, in Latin letters (the default), as in lexpad_front's core.
   he: 'hebrew',
   el: 'greek',
   hy: 'armenian',
@@ -88,6 +88,32 @@ const SCRIPTS: Record<string, Script> = {
  */
 export function scriptOfLanguage(language: string): Script {
   return SCRIPTS[language.toLowerCase().split(/[-_]/)[0] ?? ''] ?? 'latin';
+}
+
+/**
+ * Scripts a language is also written in, besides its own in SCRIPTS: the
+ * same table as lexpad_front packages/core `ALSO` (keep them equal).
+ * Japanese has many words in kanji alone (勉強, 一蓮托生), and those are
+ * still Japanese: without this, a kanji word picked for a Japanese notebook
+ * got "You have no notebook for this language" (learner feedback, 5 Dec
+ * 2026). The rest are languages written in two alphabets (owner, 6 Dec 2026).
+ */
+const ALSO: Readonly<Record<string, readonly Script[]>> = {
+  ja: ['han'],
+  ko: ['han'],
+  sr: ['latin'],
+  kk: ['latin'],
+  bs: ['cyrillic'],
+  uz: ['cyrillic'],
+  pa: ['arabic'],
+  ku: ['arabic'],
+  az: ['arabic'],
+};
+
+/** Whether a language can be written in this script. */
+export function writesScript(language: string, script: Script): boolean {
+  const base = language.toLowerCase().split(/[-_]/)[0] ?? '';
+  return scriptOfLanguage(base) === script || (ALSO[base]?.includes(script) ?? false);
 }
 
 // Ordered so the narrower tests come first: Japanese is full of Han
@@ -145,9 +171,9 @@ export function notebookFor<T extends { id: string; targetLang: string }>(
   if (script === 'unknown' || chosen === undefined) {
     return chosen === undefined ? { notebook: undefined, moved: false } : { notebook: chosen, moved: false };
   }
-  if (scriptOfLanguage(chosen.targetLang) === script) return { notebook: chosen, moved: false };
+  if (writesScript(chosen.targetLang, script)) return { notebook: chosen, moved: false };
 
-  const fitting = all.filter((notebook) => scriptOfLanguage(notebook.targetLang) === script);
+  const fitting = all.filter((notebook) => writesScript(notebook.targetLang, script));
   const only = fitting.length === 1 ? fitting[0] : undefined;
   if (only !== undefined) return { notebook: only, moved: true };
   // Several could take it, or none could. Neither is this module's to
