@@ -57,6 +57,29 @@ pub fn pick_filters(what: Option<&str>, macos: bool) -> Vec<PickFilter> {
     }
 }
 
+/// "Find the file…" (`media_relink`): the film's own type first ("MKV files"), then "All files",
+/// so a copy saved in another format can still be chosen. macOS has no filter menu and joins every
+/// list into one, where "*" would mean nothing: there the videos come second instead. A film with
+/// no extension gets the second list alone.
+pub fn relink_filters(ext: &str, macos: bool) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    if !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+        out.push((
+            format!("{} files", ext.to_ascii_uppercase()),
+            vec![ext.to_owned()],
+        ));
+    }
+    if macos {
+        out.push((
+            "Videos".to_owned(),
+            VIDEO_EXTS.iter().map(|e| (*e).to_owned()).collect(),
+        ));
+    } else {
+        out.push(("All files".to_owned(), vec!["*".to_owned()]));
+    }
+    out
+}
+
 /// The most files one drop or one folder scan grants.
 const MAX_GRANT: usize = 2000;
 
@@ -315,6 +338,23 @@ fn media_in(dir: &Path) -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn find_the_file_offers_the_films_own_type_first() {
+        let names = |v: Vec<(String, Vec<String>)>| -> Vec<String> {
+            v.into_iter().map(|(n, _)| n).collect()
+        };
+        let win = super::relink_filters("mkv", false);
+        assert_eq!(win[0], ("MKV files".to_owned(), vec!["mkv".to_owned()]));
+        assert_eq!(win[1], ("All files".to_owned(), vec!["*".to_owned()]));
+        // macOS joins the lists: the videos come second, never "*".
+        let mac = super::relink_filters("mkv", true);
+        assert_eq!(names(mac.clone()), ["MKV files", "Videos"]);
+        assert!(mac[1].1.iter().all(|e| e != "*"));
+        // No extension (or a strange one): the second list alone.
+        assert_eq!(names(super::relink_filters("", false)), ["All files"]);
+        assert_eq!(names(super::relink_filters("m;v", true)), ["Videos"]);
+    }
 
     #[test]
     fn a_file_that_went_away_is_gone_not_a_failure() {

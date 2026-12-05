@@ -1,12 +1,14 @@
 //! Lexpad's two windows and how one reaches the other (spec
-//! `uiux/specs/2026-10-25-video-player.md` §24.3): ⌘1 / Ctrl+1 is Lexpad,
-//! ⌘2 / Ctrl+2 the Player, from anywhere in the app; Lexpad opens on Player
-//! home unless the learner chose Today (`launch`); and on macOS the menu bar
-//! mirrors the Player's keys in a Playback and a Subtitles menu, and the
-//! Window menu lists both windows and Player home. Playback carries the
-//! Player's line tools too (spec `uiux/2026-11-09-player-line-tools/spec.md`
-//! §2.4), whose check marks and Say rows the page keeps true
-//! (`player_menu_state`).
+//! `uiux/specs/2026-10-25-video-player.md` §24.3; one-window model of 5 Dec
+//! 2026, `uiux/2026-12-05-desktop-one-window/round-2/spec.md` §1): ⌘1 /
+//! Ctrl+1 is Lexpad, ⌘2 / Ctrl+2 the film window while a film is open, else
+//! Lexpad's Player tab; Lexpad opens on its Player tab unless the learner
+//! chose Today, which means Home (`launch`); and on macOS the menu bar
+//! mirrors the Player's keys in a Playback and a Subtitles menu, greyed while
+//! no film is open, and the Window menu lists Lexpad ⌘1 and Film ⌘2 (Film
+//! only enabled with a film). Playback carries the Player's line tools too
+//! (spec `uiux/2026-11-09-player-line-tools/spec.md` §2.4), whose check
+//! marks and Say rows the page keeps true (`player_menu_state`).
 //!
 //! One Dock tile on macOS, for both windows (decision in
 //! `docs/player-dock-icon.md`): a tile of its own would need the Player as a
@@ -66,19 +68,18 @@ pub fn open_at(app: AppHandle) -> String {
     at.as_str().into()
 }
 
-/// A menu command for the Player: brought forward (opened if need be), then told.
+/// A menu command for the Player: the film window brought forward, then
+/// told. With no film open, Open Video… (⌘O) shows the core's Open panel
+/// (the film window opens only for a chosen film); every other command has
+/// no film to act on (its menu is greyed then) and does nothing.
 fn to_player(app: &AppHandle, command: &str) {
     if app.get_webview_window(player_window::LABEL).is_none() {
-        player_window::open(app, Opened::App, Some(Door::Menu));
         if command == "open" {
-            // A fresh Player opens the dialog itself once it listens (the
-            // same opening: its door is counted once).
-            player_window::open(app, Opened::Pick, None);
-            return;
+            player_window::pick_in_core(app, Some(Door::Menu));
         }
-    } else {
-        player_window::open(app, Opened::App, Some(Door::Menu));
+        return;
     }
+    player_window::open(app, Opened::App, Some(Door::Menu));
     let _ = app.emit_to(player_window::LABEL, "player:menu", command);
 }
 
@@ -120,9 +121,59 @@ const PLAYER_ITEMS: &[(&str, &str, &str, Option<&str>)] = &[
     ("m.heard", "I Just Heard This Line…", "heard", None),
     ("m.transcript", "Transcript", "transcript", None),
     ("m.shortcuts", "Keyboard Shortcuts", "shortcuts", None),
-    // Player home (spec B2): the page's own key is ⇧⌘H / Ctrl+Shift+H too.
-    ("m.home", "Home", "home", Some("CmdOrCtrl+Shift+H")),
 ];
+
+/// Window → Film ⌘2: the film window, only while a film is open.
+const FILM: &str = "m.player";
+
+/// What the menu bar offers for the film, by whether one is open: Playback,
+/// Subtitles and Window → Film act on the film window, so they are greyed
+/// without it. File → Open Video… (⌘O) stays: it opens one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct FilmMenus {
+    pub playback: bool,
+    pub subtitles: bool,
+    pub film: bool,
+    pub open_video: bool,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn film_menus(film_open: bool) -> FilmMenus {
+    FilmMenus {
+        playback: film_open,
+        subtitles: film_open,
+        film: film_open,
+        open_video: true,
+    }
+}
+
+/// The menu bar's film items, kept to grey them later (macOS).
+#[cfg(target_os = "macos")]
+pub struct FilmMenu {
+    playback: tauri::menu::Submenu<tauri::Wry>,
+    subtitles: tauri::menu::Submenu<tauri::Wry>,
+    film: tauri::menu::MenuItem<tauri::Wry>,
+}
+
+/// The film window opened (`true`) or closed: Playback, Subtitles and
+/// Window → Film follow (`film_menus`). Windows has no menu bar.
+pub fn film_state(app: &AppHandle, film_open: bool) {
+    #[cfg(target_os = "macos")]
+    if let Some(menu) = app.try_state::<FilmMenu>() {
+        let want = film_menus(film_open);
+        let out = menu
+            .playback
+            .set_enabled(want.playback)
+            .and_then(|_| menu.subtitles.set_enabled(want.subtitles))
+            .and_then(|_| menu.film.set_enabled(want.film));
+        if let Err(e) = out {
+            log::warn!("could not update the film menus: {e}");
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, film_open);
+}
 
 /// The line tools' menu ids (spec §2.4).
 const TYPE_LINE: &str = "m.typeLine";
@@ -262,11 +313,13 @@ pub fn player_menu_state(
     )
 }
 
-/// Back to the first state when the Player closes: checks off, Say rows away.
+/// Back to the first state when the Player closes: checks off, Say rows
+/// away, and the film's menus greyed.
 pub fn player_closed(app: &AppHandle) {
     if let Err(e) = set_line_tools(app, LineTools::default()) {
         log::warn!("could not reset the Playback menu: {e}");
     }
+    film_state(app, false);
 }
 
 fn set_line_tools(app: &AppHandle, want: LineTools) -> Result<(), String> {
@@ -330,7 +383,9 @@ pub fn handle(app: &AppHandle, id: &str) {
                 LexpadRoute::Direct => main_window::open(app, None),
             }
         }
-        "m.player" => player_window::open(app, Opened::App, Some(Door::Menu)),
+        // ⌘2: the film window when a film is open, else Lexpad's Player tab
+        // (the item is greyed then; the page's own ⌘2 asks `open_window`).
+        FILM => open_film_or_tab(app),
         "m.settings" => {
             if player_in_front(app) {
                 let _ = app.emit_to(player_window::LABEL, "player:menu", "settings");
@@ -349,8 +404,19 @@ pub fn handle(app: &AppHandle, id: &str) {
     }
 }
 
+/// ⌘2 / Ctrl+2: the film window forward, or Lexpad's Player tab with no film.
+fn open_film_or_tab(app: &AppHandle) {
+    let _ = player_window::open_through(app, false, None, Some(Door::Menu));
+}
+
+/// The CC BY 3.0 credit for the bundled film (the one-minute clip and the
+/// Player tab's demo), in About.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const FILM_CREDIT: &str = "Tears of Steel (CC BY 3.0), Blender Foundation | mango.blender.org.";
+
 /// The macOS menu bar: Lexpad, File (Open Video… ⌘O), Edit (so text fields
-/// copy and paste), Playback, Subtitles and Window (Lexpad ⌘1, Lexpad Player ⌘2).
+/// copy and paste), Playback, Subtitles and Window (Lexpad ⌘1, Film ⌘2).
+/// Playback, Subtitles and Film start greyed: no film is open yet.
 #[cfg(target_os = "macos")]
 pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -386,11 +452,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
                 app,
                 Some("About Lexpad"),
                 Some(AboutMetadata {
-                    // Player home's clip and picture: CC BY 3.0 asks for the credit.
-                    credits: Some(
-                        "Player home's clip and picture: Tears of Steel (CC) Blender Foundation | mango.blender.org, CC BY 3.0."
-                            .into(),
-                    ),
+                    // The bundled clip and the demo: CC BY 3.0 asks for the credit.
+                    credits: Some(FILM_CREDIT.into()),
                     ..AboutMetadata::default()
                 }),
             )?,
@@ -419,10 +482,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
             &PredefinedMenuItem::select_all(app, None)?,
         ],
     )?;
+    let start = film_menus(false);
     let playback = Submenu::with_items(
         app,
         "Playback",
-        true,
+        start.playback,
         &[
             &player_item("m.play")?,
             &player_item("m.back")?,
@@ -445,7 +509,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     let subtitles = Submenu::with_items(
         app,
         "Subtitles",
-        true,
+        start.subtitles,
         &[
             &player_item("m.subs")?,
             &player_item("m.sub1")?,
@@ -460,6 +524,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
             &player_item("m.transcript")?,
         ],
     )?;
+    let film = MenuItem::with_id(app, FILM, "Film", start.film, Some("CmdOrCtrl+2"))?;
     let window = Submenu::with_items(
         app,
         "Window",
@@ -469,8 +534,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
             &PredefinedMenuItem::fullscreen(app, None)?,
             &PredefinedMenuItem::separator(app)?,
             &item("m.lexpad", "Lexpad", Some("CmdOrCtrl+1"))?,
-            &item("m.player", "Lexpad Player", Some("CmdOrCtrl+2"))?,
-            &player_item("m.home")?,
+            &film,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::close_window(app, None)?,
         ],
@@ -479,6 +543,11 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         app,
         &[&lexpad, &file, &edit, &playback, &subtitles, &window],
     )?;
+    app.manage(FilmMenu {
+        playback: playback.clone(),
+        subtitles,
+        film,
+    });
     app.manage(LineToolsMenu {
         playback,
         type_every,
@@ -495,7 +564,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 pub fn open_window(app: AppHandle, which: String) -> Result<(), String> {
     match which.as_str() {
         "lexpad" => main_window::open(&app, None),
-        "player" => player_window::open(&app, Opened::App, Some(Door::Menu)),
+        "player" => open_film_or_tab(&app),
         _ => return Err("not a window".into()),
     }
     Ok(())
@@ -550,7 +619,6 @@ mod tests {
             "heard",
             "transcript",
             "shortcuts",
-            "home",
             "typeLine",
             "typeEvery",
             "sayLine",
@@ -562,6 +630,37 @@ mod tests {
             // Only modified keys in the menu: a bare key would be taken from text fields.
             assert!(accel.is_none_or(|a| a.contains("Cmd")), "{id}");
         }
+    }
+
+    #[test]
+    fn the_film_menus_are_greyed_without_a_film() {
+        let none = film_menus(false);
+        assert!(!none.playback && !none.subtitles && !none.film);
+        // ⌘O still opens a film.
+        assert!(none.open_video);
+        let open = film_menus(true);
+        assert!(open.playback && open.subtitles && open.film && open.open_video);
+    }
+
+    #[test]
+    fn the_window_menu_has_lexpad_and_film_and_no_home() {
+        // "Home ⇧⌘H" (Player home) is gone with the film window's home.
+        assert!(PLAYER_ITEMS
+            .iter()
+            .all(|(id, _, command, accel)| *id != "m.home"
+                && *command != "home"
+                && *accel != Some("CmdOrCtrl+Shift+H")));
+        assert_eq!(FILM, "m.player");
+        // The menu's ids never collide with a Player command's.
+        assert!(PLAYER_ITEMS.iter().all(|(id, ..)| *id != FILM));
+    }
+
+    #[test]
+    fn the_about_credit_names_the_film_and_never_player_home() {
+        assert!(FILM_CREDIT.contains("Tears of Steel"));
+        assert!(FILM_CREDIT.contains("CC BY 3.0"));
+        assert!(FILM_CREDIT.contains("mango.blender.org"));
+        assert!(!FILM_CREDIT.contains("Player home"));
     }
 
     /// The line tools (spec `uiux/2026-11-09-player-line-tools/spec.md`

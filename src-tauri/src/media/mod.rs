@@ -10,14 +10,18 @@
 //! - `subs`: subtitles (embedded and beside the file; encodings; language).
 //! - `series`: episodes in a folder, next and previous, matched subtitles.
 //! - `resume`: where each video stopped, and its choices.
+//! - `history`: the films watched here as the windows list them, relinking a
+//!   moved one; `covers`: their stills, kept on disk for a film that is gone.
 //! - `default_player`: "Use Lexpad for video files", only when asked.
 //! - `commands`: what a window may ask (typed in `src/lib/media/api.ts`).
 
 pub mod bookmarks;
 pub mod commands;
+pub mod covers;
 pub mod default_player;
 pub mod extract;
 pub mod files;
+pub mod history;
 pub mod plan;
 pub mod prefs;
 pub mod probe;
@@ -67,6 +71,8 @@ pub struct MediaState {
     pub resume: Resume,
     pub prefs: prefs::PrefsFile,
     pub thumbs: thumbs::Thumbs,
+    /// The Player tab's stills of the films in the history, kept on disk.
+    pub covers: covers::Covers,
     /// The Mac App Store build's security-scoped bookmarks of the films in the history.
     pub bookmarks: bookmarks::AppBookmarks,
     tools: Mutex<Option<Tools>>,
@@ -74,6 +80,9 @@ pub struct MediaState {
     sessions: Mutex<Vec<Arc<Session>>>,
     /// Files opened before a player page was listening.
     pending: Mutex<Option<Dropped>>,
+    /// One history listing at a time (`recent`): the start's warm-up and a page's first ask never
+    /// resolve the same bookmarks twice.
+    listing: Mutex<()>,
     /// Embedded tracks already extracted, by file contents and stream.
     extracted: Mutex<extract::Cache>,
     /// One extraction at a time per file: a second ask waits for it.
@@ -83,18 +92,130 @@ pub struct MediaState {
 impl MediaState {
     /// `data_dir`: the app's data folder (`None`: nothing kept, as in tests).
     pub fn new(data_dir: Option<PathBuf>) -> MediaState {
-        MediaState {
+        let state = MediaState {
             files: Files::default(),
             resume: Resume::load(data_dir.as_ref().map(|d| d.join("media-resume.json"))),
             prefs: prefs::PrefsFile::load(data_dir.as_ref().map(|d| d.join("media-settings.json"))),
             thumbs: thumbs::Thumbs::default(),
+            covers: covers::Covers::new(data_dir.as_ref().map(|d| d.join(covers::DIR))),
             bookmarks: bookmarks::for_this_build(),
             tools: Mutex::new(None),
             probes: Mutex::new(HashMap::new()),
             sessions: Mutex::new(Vec::new()),
             pending: Mutex::new(None),
+            listing: Mutex::new(()),
             extracted: Mutex::new(extract::Cache::default()),
             extracting: Mutex::new(HashMap::new()),
+        };
+        // Frames of entries the history no longer keeps (pushed out past its 2000, or past
+        // `covers::KEPT_MAX`) go, off the start's path.
+        if let Some(dir) = data_dir {
+            let keep = state.library().kept_keys();
+            std::thread::spawn(move || {
+                covers::Covers::new(Some(dir.join(covers::DIR))).retain(&keep)
+            });
+        }
+        state
+    }
+
+    /// The history as the windows see it (`history.rs`).
+    pub fn library(&self) -> history::Library<'_> {
+        history::Library {
+            resume: &self.resume,
+            files: &self.files,
+            bookmarks: &self.bookmarks,
+            covers: &self.covers,
+        }
+    }
+
+    /// The history as `media_recent` lists it (`history::Library::recent`), one listing at a time.
+    pub fn recent(&self, limit: usize) -> Vec<history::RecentDto> {
+        let _one = self.listing.lock();
+        self.library().recent(limit)
+    }
+
+    /// The Mac App Store build, at start: the history is listed once in the background, so each
+    /// film's bookmark is resolved before the Player tab first asks (`bookmarks.rs` keeps them for
+    /// the run). Elsewhere nothing needs it.
+    pub fn warm_up(self: &Arc<Self>) {
+        if !crate::config::MAS {
+            return;
+        }
+        let me = self.clone();
+        std::thread::spawn(move || {
+            me.recent(resume::MAX_ENTRIES);
+        });
+    }
+
+    /// The cover of history entry `key` at `ms` (`covers.rs`): the kept frame when it is the one
+    /// asked for, else made now while the film can be read (and kept), else the kept frame of
+    /// whatever stop it has (the film went since the page listed it).
+    pub async fn cover(&self, key: &str, ms: u64) -> Result<Vec<u8>, String> {
+        if !covers::is_key(key) {
+            return Err("unknown_entry".into());
+        }
+        let ms = thumbs::snap(ms as f64 / 1000.0) * 1000;
+        if let Some(jpeg) = self.covers.get(key, ms) {
+            return Ok(jpeg);
+        }
+        match self.make_cover(key, ms).await {
+            Ok(jpeg) => Ok(jpeg),
+            Err(e) => self
+                .covers
+                .kept(key)
+                .and_then(|kept| self.covers.get(key, kept))
+                .ok_or(e),
+        }
+    }
+
+    async fn make_cover(&self, key: &str, ms: u64) -> Result<Vec<u8>, String> {
+        let path = self
+            .resume
+            .get(key)
+            .and_then(|e| e.path)
+            .ok_or("unknown_entry")?;
+        // The Mac App Store build: the film's bookmark access while it is read.
+        self.bookmarks.begin(&path);
+        let out = self.make_cover_of(key, &path, ms).await;
+        self.bookmarks.end(&path);
+        out
+    }
+
+    async fn make_cover_of(&self, key: &str, path: &Path, ms: u64) -> Result<Vec<u8>, String> {
+        let f = self
+            .files
+            .grant(path)
+            .ok_or_else(|| files::unreachable(path).to_string())?;
+        // Another film now at that path is not this entry's frame.
+        if resume::key_for(path, f.size) != key {
+            return Err("file_gone".into());
+        }
+        let (real, info) = self.probe(&f.id).await?;
+        let tools = self.tools()?;
+        let jpeg = self.thumbs.cover(&tools, &real, &info, ms / 1000).await?;
+        self.covers.put(key, ms, &jpeg);
+        self.covers.retain(&self.library().kept_keys());
+        Ok(jpeg)
+    }
+
+    /// A film window's session closed: its stop frame is kept now, while the film can still be
+    /// read, so the Player tab shows it even if the film is moved or deleted before the tab is
+    /// next drawn. Only for a film in the history (the learner keeps recent files).
+    pub async fn keep_stop_frame(&self, path: &Path) {
+        self.bookmarks.begin(path);
+        let size = std::fs::metadata(path).ok().map(|m| m.len());
+        self.bookmarks.end(path);
+        let Some(key) = size.map(|n| resume::key_for(path, n)) else {
+            return;
+        };
+        let Some(e) = self.resume.get(&key).filter(|e| e.path.is_some()) else {
+            return;
+        };
+        let ms = thumbs::snap(e.position) * 1000;
+        if self.covers.get(&key, ms).is_none() {
+            if let Err(e) = self.make_cover(&key, ms).await {
+                log::warn!("media: no stop frame kept ({e})");
+            }
         }
     }
 
@@ -394,13 +515,34 @@ pub fn open_from_system<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf]) -> bo
         return false;
     }
     dropped.via = Some(VIA_OPEN_WITH);
+    hand_over(app, &state, dropped);
+    true
+}
+
+/// Files the learner chose in the core's Open panel with no film open (the
+/// Player tab's, the tray's or ⌘O's Open a video…): handed over like the
+/// open dialog's (no `via`), and only when a video is among them, since the
+/// film window opens only for a film. False: nothing to open.
+pub fn open_picked<R: Runtime>(app: &AppHandle<R>, paths: &[PathBuf]) -> bool {
+    let Some(state) = app.try_state::<Arc<MediaState>>() else {
+        return false;
+    };
+    let dropped = state.files.grant_all(paths);
+    if dropped.videos.is_empty() {
+        return false;
+    }
+    hand_over(app, &state, dropped);
+    true
+}
+
+/// To the player window if it is open, else kept until its page asks.
+fn hand_over<R: Runtime>(app: &AppHandle<R>, state: &MediaState, dropped: Dropped) {
     let window = player_window();
     if app.get_webview_window(window).is_some() {
         let _ = app.emit_to(window, FILES_EVENT, dropped);
     } else if let Ok(mut p) = state.pending.lock() {
         *p = Some(dropped);
     }
-    true
 }
 
 /// The Player's window (the desktop glue makes it: the web app at `#/player`).

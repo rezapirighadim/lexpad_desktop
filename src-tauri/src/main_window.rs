@@ -32,6 +32,11 @@ use crate::state::AppState;
 pub const LABEL: &str = "main";
 /// The desktop section of Settings in the web app.
 pub const DESKTOP_SETTINGS: &str = "/settings/desktop";
+/// The web app's Player tab (its rail's "Player"): where a launch, ⌘2 with no
+/// film and a closed film window bring Lexpad's window (one-window model,
+/// `uiux/2026-12-05-desktop-one-window/round-2/spec.md` §1). The route's name
+/// is the web app's own.
+pub const WATCH: &str = "/watch";
 /// The window's size the first time, in points: the web app's two-column
 /// layouts have room, and it fits a 1280 x 800 screen.
 const FIRST_SIZE: (f64, f64) = (1040.0, 760.0);

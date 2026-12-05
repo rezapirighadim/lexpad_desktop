@@ -61,16 +61,19 @@ pub struct Settings {
     pub focus: Option<Focus>,
     /// The window that was last in front: where "Open Lexpad" goes back to.
     pub last_place: Place,
-    /// Settings → This computer → "When I open Lexpad".
+    /// Settings → This computer → "When I open Lexpad": the Player tab or
+    /// Home (`OpenAt`).
     pub open_at: OpenAt,
     /// `open_at` was chosen by the learner in Settings, not left at its
     /// default. Written `true` only by that control (and by the migration of
     /// a file whose value could only have come from it), so a later change of
     /// the default never overrides a choice (Player spec B1, 8 Nov 2026).
     pub open_at_set: bool,
-    /// The one-time note on Player home, "Lexpad now opens on the Player.
-    /// Prefer Today? Change it in Settings", is due: set by the migration of
-    /// an install that opened where it left off, cleared once the note showed.
+    /// The one-time note "Lexpad now opens on the Player. Prefer Today?
+    /// Change it in Settings" is due (shown on Lexpad's Player tab since the
+    /// one-window model, on Player home before; `player_home` says it,
+    /// `player_home_note_seen` ends it): set by the migration of an install
+    /// that opened where it left off, cleared once the note showed.
     pub player_home_note: bool,
     /// Where the Player's window was when it last closed.
     pub player_window: Option<WindowPlace>,
@@ -131,9 +134,12 @@ pub enum Place {
     Player,
 }
 
-/// "When I open Lexpad": Player home (the default since 8 Nov 2026, owner
-/// QB1) or Today. "Where I left off" (`leftOff`, the old default) is read as
-/// the Player; `SettingsFile::load` migrates it and says so once.
+/// "When I open Lexpad": the Player (the default since 8 Nov 2026, owner QB1)
+/// or Today. Since the one-window model (5 Dec 2026) the Player is Lexpad's
+/// window on its Player tab (`/watch`) and Today means Home (`/`); the words
+/// on disk and between the pages stay `player` and `today`, so every saved
+/// file reads as before. "Where I left off" (`leftOff`, the old default) is
+/// read as the Player; `SettingsFile::load` migrates it and says so once.
 #[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum OpenAt {
@@ -172,7 +178,8 @@ impl OpenAt {
 }
 
 /// Brings a settings file from before `openAtSet` (0.3.29 and older) to the
-/// launch of 8 Nov 2026 (owner QB1: every launch opens Player home). Such a
+/// launch of 8 Nov 2026 (owner QB1: every launch opens the Player; its Player
+/// tab in Lexpad's window since 5 Dec 2026). Such a
 /// file always held `openAt`, chosen or not, because the old default was
 /// written too; only a value other than that default can have come from the
 /// learner. So `today` and `player` stay and count as chosen, and a missing

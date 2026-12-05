@@ -881,3 +881,103 @@ async fn picture_and_sound_start_together_with_b_frames() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The Player tab's cover (`covers.rs`): made by the real FFmpeg at the stop, at most 1920 wide
+/// and never wider than the film, kept on disk by the history entry's key, still served once the
+/// film is deleted, and gone with the entry.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cover_is_made_kept_and_outlives_its_film() {
+    let Some(tools) = tools_or_skip() else {
+        return;
+    };
+    let dir = std::env::temp_dir().join(format!("lexpad-cover-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let wide = make(
+        &tools,
+        &dir,
+        "Wide Film.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=2560x1080:rate=25:duration=24",
+            "-c:v",
+            "mpeg4",
+        ],
+    )
+    .await;
+    let state = super::MediaState::new(Some(dir.join("data")));
+    let size = std::fs::metadata(&wide).unwrap().len();
+    let key = super::resume::key_for(&wide, size);
+    state
+        .resume
+        .save_position(&key, 17.0, 24.0 * 100.0, Some(&wide));
+
+    let listed = state.recent(8);
+    assert_eq!(listed.len(), 1);
+    let cover = listed[0]
+        .cover
+        .clone()
+        .expect("a cover for a film that is there");
+    assert!(cover.ends_with(&format!("/c/{key}/10000.jpg")), "{cover}");
+
+    let jpeg = state.cover(&key, 10_000).await.unwrap();
+    assert_eq!(&jpeg[..2], &[0xFF, 0xD8], "a JPEG");
+    let (w, _) = jpeg_size(&jpeg).expect("a JPEG with a frame header");
+    assert_eq!(w, 1920, "at most 1920 wide");
+    assert_eq!(state.covers.kept(&key), Some(10_000));
+
+    // The film is deleted: the list says so and still shows its real frame.
+    std::fs::remove_file(&wide).unwrap();
+    let listed = state.recent(8);
+    assert!(listed[0].missing);
+    assert_eq!(listed[0].cover.as_deref(), Some(cover.as_str()));
+    assert_eq!(state.cover(&key, 10_000).await.unwrap(), jpeg);
+    // Another stop of a film that is gone: the kept frame, never an error.
+    assert_eq!(state.cover(&key, 20_000).await.unwrap(), jpeg);
+
+    // A narrow film keeps its own width.
+    let narrow = make(
+        &tools,
+        &dir,
+        "Narrow.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=25:duration=4",
+            "-c:v",
+            "mpeg4",
+        ],
+    )
+    .await;
+    let nkey = super::resume::key_for(&narrow, std::fs::metadata(&narrow).unwrap().len());
+    state.resume.save_position(&nkey, 0.0, 4.0, Some(&narrow));
+    let small = state.cover(&nkey, 0).await.unwrap();
+    assert_eq!(jpeg_size(&small).map(|s| s.0), Some(640));
+
+    // Removed from the history: the frame goes with it.
+    state.library().forget(Some(&key));
+    assert_eq!(state.covers.kept(&key), None);
+    assert!(state.cover(&key, 10_000).await.is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A baseline or progressive JPEG's width and height, from its SOF marker.
+fn jpeg_size(b: &[u8]) -> Option<(u16, u16)> {
+    let mut i = 2;
+    while i + 9 < b.len() {
+        if b[i] != 0xFF {
+            return None;
+        }
+        let marker = b[i + 1];
+        let len = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
+        if (0xC0..=0xC2).contains(&marker) {
+            let h = u16::from_be_bytes([b[i + 5], b[i + 6]]);
+            let w = u16::from_be_bytes([b[i + 7], b[i + 8]]);
+            return Some((w, h));
+        }
+        i += 2 + len;
+    }
+    None
+}

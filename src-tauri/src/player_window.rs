@@ -13,6 +13,14 @@
 //!
 //! On Windows the Player has a taskbar button of its own: its own
 //! AppUserModelID (`Lexpad.Player`), relaunching `Lexpad.exe --player`.
+//!
+//! The film window exists only while a film is open (one-window model, owner
+//! 5 Dec 2026, `uiux/2026-12-05-desktop-one-window/round-2/spec.md` §1).
+//! Nothing opens it empty: a way in with no file shows the system's Open
+//! panel from the core and opens the window only for a chosen film
+//! (`Route::PickInCore`), or brings Lexpad's window forward on its Player tab
+//! (`Route::PlayerTab`). When it closes, Lexpad's window comes forward there
+//! (`lexpad_after_film`).
 
 use std::sync::Mutex;
 
@@ -42,10 +50,10 @@ pub const APP_USER_MODEL_ID: &str = "Lexpad.Player";
 /// The flag a pinned Player's taskbar button starts Lexpad with.
 pub const PLAYER_FLAG: &str = "--player";
 
-/// How the window was opened, which the page reads from its address: from
-/// Lexpad's own window or the tray ("app": no first-open sign-in), with a
-/// file ("file": it plays at once), to show the open dialog ("pick"), or
-/// by itself at launch ("launch").
+/// How the window was opened, which the page reads from its address: to play
+/// a film from the history ("app": `player_take_play` holds its id), with a
+/// file ("file": it plays at once), or, for a film window already open, to
+/// show its own open dialog ("pick"). A launch never makes it any more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Opened {
     App,
@@ -53,7 +61,6 @@ pub enum Opened {
     #[cfg_attr(feature = "player-dev", allow(dead_code))]
     File,
     Pick,
-    Launch,
 }
 
 /// Which door opened the Player, for the activity reports (spec
@@ -66,7 +73,9 @@ pub enum Door {
     /// name stays in the list the page and the server share).
     Start,
     /// The launch table (`launch::first_window`), a second launch, the Dock,
-    /// `--player` (the Start menu's "Lexpad Player").
+    /// `--player` (the Start menu's "Lexpad Player"). Since the one-window
+    /// model a launch opens Lexpad's Player tab, so the core no longer says
+    /// it; the name stays in the list the page and the server share.
     Launch,
     /// The tray panel's "Watch a video…" row and the tray menu's "Open a video…".
     Tray,
@@ -82,7 +91,7 @@ pub enum Door {
     Drop,
     /// The system's "Open with", a file association, a file in the arguments.
     File,
-    /// The menu bar (⌘O, Window → Player ⌘2) or Ctrl+2 on Windows.
+    /// The menu bar (⌘O, Window → Film ⌘2) or Ctrl+2 on Windows.
     Menu,
 }
 
@@ -145,27 +154,19 @@ pub fn page_door(from: Option<&str>) -> Result<Option<Door>, String> {
 pub const DOOR_EVENT: &str = "player:door";
 
 impl Opened {
-    fn from(self) -> Option<&'static str> {
+    fn from(self) -> &'static str {
         match self {
-            Opened::App => Some("app"),
-            Opened::File => Some("file"),
-            Opened::Pick => Some("pick"),
-            Opened::Launch => None,
+            Opened::App => "app",
+            Opened::File => "file",
+            Opened::Pick => "pick",
         }
     }
 
     /// The route's query: how it was opened, and through which door.
     fn query(self, door: Option<Door>) -> String {
-        let parts: Vec<String> = self
-            .from()
-            .map(|f| format!("from={f}"))
-            .into_iter()
-            .chain(door.map(|d| format!("door={}", d.as_str())))
-            .collect();
-        if parts.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", parts.join("&"))
+        match door {
+            Some(d) => format!("?from={}&door={}", self.from(), d.as_str()),
+            None => format!("?from={}", self.from()),
         }
     }
 }
@@ -173,8 +174,11 @@ impl Opened {
 /// Where the big window was before it became the mini player.
 static BEFORE_MINI: Mutex<Option<Area>> = Mutex::new(None);
 
-/// Opens the Player, or brings it forward, through `door` (`None`: a second
-/// step of one opening, which must not be counted twice).
+/// Opens the film window, or brings it forward, through `door` (`None`: a
+/// second step of one opening, which must not be counted twice). Only with a
+/// film (`Opened::File`, `Opened::App` with `player_take_play`'s id), or for
+/// a film window already open: every other way in goes through
+/// `open_through`, which never makes an empty one.
 pub fn open(app: &AppHandle, opened: Opened, door: Option<Door>) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || open_now(&handle, opened, door));
@@ -198,9 +202,13 @@ fn open_now(app: &AppHandle, opened: Opened, door: Option<Door>) {
         }
         return;
     }
-    if let Err(e) = build(app, opened, door) {
-        log::warn!("could not open the Player: {e}");
-        crate::refresh_dock(app, false);
+    match build(app, opened, door) {
+        // Playback, Subtitles and Window → Film come alive with the film.
+        Ok(()) => crate::app_menu::film_state(app, true),
+        Err(e) => {
+            log::warn!("could not open the Player: {e}");
+            crate::refresh_dock(app, false);
+        }
     }
 }
 
@@ -515,6 +523,22 @@ pub fn destroyed() {
     }
 }
 
+/// Where Lexpad's window goes once the film window has closed (its close
+/// button, the end summary's Done, the page's `destroy()`): forward, opened
+/// if need be, on the Player tab; nothing while the app is quitting
+/// (`close_before_quit` closes it on the way out). Pure, so it is tested alone.
+pub fn lexpad_after_film(quitting: bool) -> Option<&'static str> {
+    (!quitting).then_some(main_window::WATCH)
+}
+
+/// The film window closed: Lexpad's window comes forward on the Player tab
+/// unless the app is quitting (`lexpad_after_film`).
+pub fn after_close(app: &AppHandle, quitting: bool) {
+    if let Some(path) = lexpad_after_film(quitting) {
+        main_window::open(app, Some(path.to_owned()));
+    }
+}
+
 /// Whether `id` looks like an id the engine gave (never a path).
 fn is_file_id(id: &str) -> bool {
     !id.is_empty()
@@ -524,8 +548,37 @@ fn is_file_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// The Player through `door`: to play `file_id`, to the open dialog with
-/// `pick`, or just brought forward.
+/// What a way into the Player with no file does (one-window model §1): the
+/// film window never opens empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    /// A film is open: its window comes forward (⌘2, Window → Film, Ctrl+2).
+    Film,
+    /// A film is open and the learner asked for another (⌘O, Open a video…):
+    /// the film window's own open dialog, as before.
+    FilmPicks,
+    /// No film: the core shows the system's Open panel, and the film window
+    /// opens only if a film was chosen (`pick_in_core`).
+    PickInCore,
+    /// No film and no pick (⌘2, Ctrl+2, Window → Film, `--player`): Lexpad's
+    /// window on its Player tab.
+    PlayerTab,
+}
+
+/// The route for a way in without a file: `pick` asked for the Open panel,
+/// `film_open` says whether the film window is there.
+pub fn route(pick: bool, film_open: bool) -> Route {
+    match (film_open, pick) {
+        (true, false) => Route::Film,
+        (true, true) => Route::FilmPicks,
+        (false, true) => Route::PickInCore,
+        (false, false) => Route::PlayerTab,
+    }
+}
+
+/// The Player through `door`: to play `file_id`, else by `route` (the film
+/// window forward, its open dialog, the core's Open panel, or Lexpad's
+/// Player tab).
 pub fn open_through(
     app: &AppHandle,
     pick: bool,
@@ -544,13 +597,43 @@ pub fn open_through(
         open(app, Opened::App, door);
         return Ok(());
     }
-    open(app, if pick { Opened::Pick } else { Opened::App }, door);
+    match route(pick, app.get_webview_window(LABEL).is_some()) {
+        Route::Film => open(app, Opened::App, door),
+        Route::FilmPicks => open(app, Opened::Pick, door),
+        Route::PickInCore => pick_in_core(app, door),
+        Route::PlayerTab => main_window::open(app, Some(main_window::WATCH.to_owned())),
+    }
     Ok(())
 }
 
-/// The Player, opened or brought forward (the Watch page, Today's card, ⌘2 /
-/// Ctrl+2): to the open dialog with `pick`, or to play `file_id` (an id the
-/// engine gave). `from` is the page's door (`Door::page_may_name`).
+/// The system's Open panel, shown by the core (no window has the dialog
+/// plugin's commands), with the Player's own filters. A chosen film opens
+/// the film window through `door`; a cancel, or a choice with no video in
+/// it, opens nothing (a subtitle alone is not a film).
+pub fn pick_in_core(app: &AppHandle, door: Option<Door>) {
+    use tauri_plugin_dialog::DialogExt as _;
+    let mut dialog = app.dialog().file();
+    for (name, exts) in crate::media::files::pick_filters(None, cfg!(target_os = "macos")) {
+        dialog = dialog.add_filter(name, &exts);
+    }
+    let handle = app.clone();
+    dialog.pick_files(move |picked| {
+        let paths: Vec<std::path::PathBuf> = picked
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| p.into_path().ok())
+            .collect();
+        if !paths.is_empty() {
+            crate::open_picked(&handle, &paths, door);
+        }
+    });
+}
+
+/// The Player, from Lexpad's window (the Player tab, Today's card, ⌘2 /
+/// Ctrl+2): to play `file_id` (an id the engine gave), else by `route`: with
+/// `pick` the Open panel (the core's, or the film window's own while a film
+/// is open), without it the film window forward or the Player tab. `from` is
+/// the page's door (`Door::page_may_name`).
 #[tauri::command]
 pub fn open_player(
     app: AppHandle,
@@ -819,10 +902,12 @@ pub async fn player_account(app: AppHandle) -> Result<Account, String> {
     })
 }
 
-/// What Player home needs from the core (Player spec B1): whether the
-/// one-time launch note is due, and the languages the bundled clip has
-/// subtitles in (empty: no clip in this build, and the page shows no clip
-/// card). A page that finds no such command draws the Player as before.
+/// What the Player tab (Lexpad's window, since the one-window model; Player
+/// home before it) needs from the core (Player spec B1): whether the
+/// one-time launch note ("Lexpad now opens on the Player. Prefer Today?") is
+/// due, and the languages the bundled clip has subtitles in (empty: no clip
+/// in this build, and the page shows no clip card). A page that finds no
+/// such command draws as before.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HomeDto {
@@ -1081,7 +1166,7 @@ mod tests {
         let s = init_script("dev", Opened::Pick, None);
         assert!(s.contains("window.__LEXPAD_CONFIG"));
         assert!(s.contains("#/player?from=pick'"));
-        assert!(init_script("dev", Opened::Launch, None).ends_with("'#/player');"));
+        assert!(init_script("dev", Opened::App, None).ends_with("'#/player?from=app');"));
         // The Start window is gone: nothing says it was seen.
         assert!(init_script("dev", Opened::File, None).contains("#/player?from=file'"));
     }
@@ -1090,8 +1175,8 @@ mod tests {
     fn the_route_says_which_door_opened_the_player() {
         assert!(init_script("dev", Opened::Pick, Some(Door::Tray))
             .contains("#/player?from=pick&door=tray'"));
-        assert!(init_script("dev", Opened::Launch, Some(Door::Launch))
-            .ends_with("'#/player?door=launch');"));
+        assert!(init_script("dev", Opened::App, Some(Door::Watch))
+            .ends_with("'#/player?from=app&door=watch');"));
         assert!(init_script("dev", Opened::File, Some(Door::Drop))
             .contains("#/player?from=file&door=drop'"));
     }
@@ -1146,6 +1231,25 @@ mod tests {
         ] {
             assert!(page_door(Some(f)).is_err(), "{f}");
         }
+    }
+
+    #[test]
+    fn the_film_window_never_opens_empty() {
+        // No film: a pick is the core's Open panel, anything else the Player tab.
+        assert_eq!(route(true, false), Route::PickInCore);
+        assert_eq!(route(false, false), Route::PlayerTab);
+        // A film open: ⌘2 brings it forward, ⌘O asks its own dialog.
+        assert_eq!(route(false, true), Route::Film);
+        assert_eq!(route(true, true), Route::FilmPicks);
+    }
+
+    #[test]
+    fn a_closed_film_brings_lexpad_forward_on_the_player_tab_unless_quitting() {
+        assert_eq!(lexpad_after_film(false), Some("/watch"));
+        assert_eq!(lexpad_after_film(false), Some(main_window::WATCH));
+        assert_eq!(lexpad_after_film(true), None);
+        // The path is one the window may open (the web app's own check).
+        assert!(crate::commands::app_path(main_window::WATCH).is_some());
     }
 
     #[test]

@@ -17,6 +17,7 @@ use tauri_plugin_dialog::DialogExt as _;
 
 use super::default_player;
 use super::files::{self, Dropped, FileRef, Kind};
+use super::history::{self, RecentDto, RelinkDto};
 use super::plan::{self, Mode, Options, Plan};
 use super::probe::{MediaInfo, SubtitleKind};
 use super::protocol;
@@ -355,8 +356,22 @@ pub fn media_set_audio(
 
 #[tauri::command]
 pub fn media_close(media: Media<'_>, session: String) {
+    let closed = media.session(&session).map(|s| s.path.clone());
     media.close_session(&session);
+    // The film's stop frame, kept for the Player tab (`covers.rs`) once the page's last position
+    // has been saved (it saves, then closes; `STOP_FRAME_AFTER` covers the order either way).
+    if let Some(path) = closed {
+        let media = media.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(STOP_FRAME_AFTER).await;
+            media.keep_stop_frame(&path).await;
+        });
+    }
 }
+
+/// How long after a session closes its stop frame is made: the page's last `media_resume_save`
+/// arrives within a moment of its `media_close`, and the frame must be of that position.
+const STOP_FRAME_AFTER: std::time::Duration = std::time::Duration::from_millis(1_500);
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -643,95 +658,67 @@ pub fn media_resume_save(
         .ok_or_else(|| "lock".into())
 }
 
-/// The most entries "Continue watching" shows.
-const RECENT_MAX: usize = 8;
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecentDto {
-    /// The resume store's key, for `media_recent_remove`.
-    key: String,
-    /// The file, granted again, when it is still where it was.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file_id: Option<String>,
-    name: String,
-    position: f64,
-    duration: f64,
-    watched: bool,
-    /// Seconds since 1970.
-    updated: i64,
-    missing: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    season: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    episode: Option<u32>,
-    /// A frame at `position` (JPEG over the lexmedia scheme), when the file is there.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    thumb: Option<String>,
-}
-
-/// "Continue watching": the files watched last on this computer, newest first.
+/// The history, newest first: "Continue watching" in the panel (`limit` absent: 8) and the Player
+/// tab (`limit: 2000`, the whole history). Cheap however long (`history.rs`): a stat per entry,
+/// never a file's contents.
+/// Off the main thread: the Mac App Store build's first listing after a relaunch waits on the
+/// system's bookmarks.
 #[tauri::command]
-pub fn media_recent(media: Media<'_>) -> Vec<RecentDto> {
-    media
-        .resume
-        .recent(RECENT_MAX)
-        .into_iter()
-        .filter_map(|(key, e)| {
-            let mut path = e.path.clone()?;
-            // The Mac App Store build: the film is reached through its bookmark (found where it
-            // went, a stale one made again) and read inside a short access.
-            if let Some(kept) = e.bookmark.as_deref() {
-                if let Some(found) = media.bookmarks.learn(kept) {
-                    if found.path != path || found.refreshed.is_some() {
-                        media
-                            .resume
-                            .moved_quietly(&key, &found.path, found.refreshed.clone());
-                    }
-                    path = found.path;
-                }
-            }
-            let granted = media
-                .bookmarks
-                .with_access(&path, || media.files.grant(&path));
-            let name = e.name.clone().unwrap_or_default();
-            let parsed = series::parse(&name);
-            let file_id = granted.map(|f| f.id);
-            Some(RecentDto {
-                thumb: file_id
-                    .as_ref()
-                    .map(|id| super::thumbs::url(id, e.position)),
-                missing: file_id.is_none(),
-                file_id,
-                season: parsed.as_ref().and_then(|p| p.ep.season),
-                episode: parsed.as_ref().map(|p| p.ep.episode),
-                name,
-                position: e.position,
-                duration: e.duration,
-                watched: e.watched,
-                updated: e.updated,
-                key,
-            })
-        })
-        .collect()
+pub async fn media_recent(media: Media<'_>, limit: Option<u32>) -> Result<Vec<RecentDto>, String> {
+    let media = media.inner().clone();
+    let limit = history::limit(limit);
+    tauri::async_runtime::spawn_blocking(move || media.recent(limit))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn media_recent_remove(media: Media<'_>, key: String) {
-    if let Some(path) = media.resume.get(&key).and_then(|e| e.path) {
-        media.bookmarks.forget(&path);
-    }
-    media.resume.forget_recent(Some(&key));
+    media.library().forget(Some(&key));
 }
 
 #[tauri::command]
 pub fn media_recent_clear(media: Media<'_>) {
-    for (_, e) in media.resume.recent(usize::MAX) {
-        if let Some(path) = e.path {
-            media.bookmarks.forget(&path);
-        }
+    media.library().forget(None);
+}
+
+/// "Find the file…" for a film in the history that moved (uiux 2026-12-05 player tab v3 §3.2):
+/// the system's Open panel, shown by the core (no command takes a path), filtered to the film's
+/// own type first, in the folder it was in when that folder is still there. Cancel: None. A
+/// chosen film takes the entry over (`history::Library::relink`): `same` says it is the very file.
+/// Lexpad's window only (capabilities/main.json).
+#[tauri::command]
+pub async fn media_relink<R: Runtime>(
+    app: AppHandle<R>,
+    media: Media<'_>,
+    key: String,
+) -> Result<Option<RelinkDto>, String> {
+    let old = media
+        .resume
+        .get(&key)
+        .and_then(|e| e.path)
+        .ok_or("unknown_entry")?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut dialog = app.dialog().file();
+    for (name, exts) in files::relink_filters(&files::ext_of(&old), cfg!(target_os = "macos")) {
+        let exts: Vec<&str> = exts.iter().map(String::as_str).collect();
+        dialog = dialog.add_filter(name, &exts);
     }
-    media.resume.forget_recent(None);
+    if let Some(dir) = old.parent().filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+    let Some(picked) = rx
+        .await
+        .map_err(|_| "cancelled")?
+        .and_then(|p| p.into_path().ok())
+    else {
+        return Ok(None);
+    };
+    let remember = media.prefs.get().remember_recent;
+    media.library().relink(&key, &picked, remember).map(Some)
 }
 
 /// "Remember recent files" (the player's Settings): off stops new entries

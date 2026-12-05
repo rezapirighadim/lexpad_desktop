@@ -11,8 +11,9 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The most videos remembered; the oldest go first.
-const MAX_ENTRIES: usize = 2000;
+/// The most videos remembered; the oldest go first. Also the most the Player
+/// tab asks `media_recent` for (its whole history).
+pub const MAX_ENTRIES: usize = 2000;
 /// Near the start, a position is not worth keeping.
 const MIN_POSITION: f64 = 10.0;
 /// This close to the end (or past 95%), the video counts as watched and
@@ -60,6 +61,15 @@ pub fn key_for(path: &Path, size: u64) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
+}
+
+/// A history entry's film found elsewhere (`Resume::moved_quietly_all`), with its bookmark made
+/// again when it was stale.
+#[derive(Debug, Clone)]
+pub struct Moved {
+    pub key: String,
+    pub path: PathBuf,
+    pub bookmark: Option<String>,
 }
 
 pub struct Resume {
@@ -125,22 +135,72 @@ impl Resume {
         self.write(key, change, true)
     }
 
-    /// Where a film went and its bookmark made again (`bookmarks.rs`): kept without moving the film
-    /// up the list, since the learner did nothing with it.
-    pub fn moved_quietly(&self, key: &str, path: &Path, bookmark: Option<String>) -> Option<Entry> {
-        // Only an entry the history still keeps.
-        self.get(key)?;
-        self.write(
-            key,
-            |e| {
-                e.name = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
-                e.path = Some(path.to_path_buf());
-                if bookmark.is_some() {
-                    e.bookmark = bookmark;
+    /// Where films went and their bookmarks made again (`bookmarks.rs`), for every film one listing
+    /// found elsewhere: kept without moving them up the list, since the learner did nothing with
+    /// them, and written once (a history of 2000 films found elsewhere must not rewrite the file
+    /// 2000 times). Answers the entries that were moved (only those the history still keeps).
+    pub fn moved_quietly_all(&self, moves: Vec<Moved>) -> Vec<Entry> {
+        if moves.is_empty() {
+            return Vec::new();
+        }
+        let (out, bytes) = {
+            let Ok(mut entries) = self.entries.lock() else {
+                return Vec::new();
+            };
+            let mut out = Vec::new();
+            for m in moves {
+                let Some(e) = entries.get_mut(&m.key) else {
+                    continue;
+                };
+                e.name = m
+                    .path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_owned);
+                e.path = Some(m.path);
+                if m.bookmark.is_some() {
+                    e.bookmark = m.bookmark;
                 }
-            },
-            false,
-        )
+                out.push(e.clone());
+            }
+            if out.is_empty() {
+                return out;
+            }
+            (out, serde_json::to_vec(&*entries).ok())
+        };
+        self.persist(bytes);
+        out
+    }
+
+    /// "Find the file…" (`media_relink`): the history entry `from` now lives at
+    /// `path`, whose resume key is `to` (the same key when the picked file is the
+    /// same file: its name and size). Its place, watched mark, audio and subtitle
+    /// choices and offsets come along; only the path, the name and the bookmark
+    /// change (`bookmark`: the new file's, or none). Under a new key the old one
+    /// goes, and an entry the new key had is replaced. The list's order is kept:
+    /// the learner found the film, they did not watch it. None when `from` is
+    /// not in the history.
+    pub fn relink(
+        &self,
+        from: &str,
+        to: &str,
+        path: &Path,
+        bookmark: Option<String>,
+    ) -> Option<Entry> {
+        let (out, bytes) = {
+            let mut entries = self.entries.lock().ok()?;
+            let mut e = entries.get(from).filter(|e| e.path.is_some())?.clone();
+            e.name = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+            e.path = Some(path.to_path_buf());
+            e.bookmark = bookmark;
+            if from != to {
+                entries.remove(from);
+            }
+            entries.insert(to.to_owned(), e.clone());
+            (e, serde_json::to_vec(&*entries).ok())
+        };
+        self.persist(bytes);
+        Some(out)
     }
 
     fn write(&self, key: &str, change: impl FnOnce(&mut Entry), bump: bool) -> Option<Entry> {
@@ -164,7 +224,13 @@ impl Resume {
             }
             (out, serde_json::to_vec(&*entries).ok())
         };
-        if let (Some(file), Some(bytes)) = (&self.file, snapshot.1) {
+        self.persist(snapshot.1);
+        Some(snapshot.0)
+    }
+
+    /// Writes the whole store to its file.
+    fn persist(&self, bytes: Option<Vec<u8>>) {
+        if let (Some(file), Some(bytes)) = (&self.file, bytes) {
             if let Some(dir) = file.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
@@ -174,7 +240,6 @@ impl Resume {
                 let _ = std::fs::rename(&tmp, file);
             }
         }
-        Some(snapshot.0)
     }
 
     /// The player's position, every few seconds and on pause or close; the
@@ -242,6 +307,67 @@ mod tests {
     }
 
     #[test]
+    fn a_relinked_entry_keeps_its_place_choices_and_order() {
+        let file =
+            std::env::temp_dir().join(format!("lexpad-resume-{}.json", uuid::Uuid::new_v4()));
+        let r = Resume::load(Some(file.clone()));
+        let old = Path::new("/Volumes/Old/Film.mkv");
+        let a = key_for(old, 1000);
+        r.save_position(&a, 383.0, 5400.0, Some(old));
+        r.update(&a, |e| {
+            e.audio = Some(1);
+            e.audio_delay_ms = 120;
+            e.subtitle_offsets.insert("en".into(), -300);
+            e.bookmark = Some("b2xk".into());
+        });
+        let b_path = Path::new("/x/Other.mkv");
+        let b = key_for(b_path, 5);
+        r.save_position(&b, 60.0, 600.0, Some(b_path));
+        // Two seconds apart, so the order is the list's, not the clock's grain.
+        r.entries.lock().unwrap().get_mut(&b).unwrap().updated -= 2;
+        let order: Vec<String> = r.recent(8).into_iter().map(|(k, _)| k).collect();
+
+        // The same file somewhere else: same key, new path, nothing else changes.
+        let there = Path::new("/Users/me/Films/Film.mkv");
+        let same = key_for(there, 1000);
+        assert_eq!(same, a);
+        let e = r.relink(&a, &same, there, Some("bmV3".into())).unwrap();
+        assert_eq!(e.path.as_deref(), Some(there));
+        assert_eq!(
+            (e.position, e.audio, e.audio_delay_ms),
+            (383.0, Some(1), 120)
+        );
+        assert_eq!(e.subtitle_offsets["en"], -300);
+        assert_eq!(e.bookmark.as_deref(), Some("bmV3"));
+        let now: Vec<String> = r.recent(8).into_iter().map(|(k, _)| k).collect();
+        assert_eq!(now, order, "finding a file does not move it up the list");
+
+        // Another file (a new name or size): the data moves to its key.
+        let renamed = Path::new("/Users/me/Films/Film (1080p).mkv");
+        let c = key_for(renamed, 2000);
+        let e = r.relink(&a, &c, renamed, None).unwrap();
+        assert!(r.get(&a).is_none(), "the old key goes");
+        assert_eq!(r.get(&c).unwrap(), e);
+        assert_eq!(e.name.as_deref(), Some("Film (1080p).mkv"));
+        assert_eq!((e.position, e.duration, e.watched), (383.0, 5400.0, false));
+        assert_eq!(e.bookmark, None);
+        // Kept on disk.
+        assert_eq!(
+            Resume::load(Some(file.clone())).get(&c).unwrap().position,
+            383.0
+        );
+        // An entry the new key had is replaced by the found one.
+        let e = r.relink(&c, &b, b_path, None).unwrap();
+        assert_eq!(e.position, 383.0);
+        assert_eq!(r.recent(8).len(), 1);
+        // Only a history entry can be relinked.
+        assert!(r.relink("nothing", &a, there, None).is_none());
+        r.forget_recent(Some(&b));
+        assert!(r.relink(&b, &a, there, None).is_none());
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
     fn a_bookmark_lives_and_goes_with_the_history_entry_and_a_move_keeps_the_order() {
         let file =
             std::env::temp_dir().join(format!("lexpad-resume-{}.json", uuid::Uuid::new_v4()));
@@ -263,14 +389,21 @@ mod tests {
         );
         // A film found elsewhere with a fresh bookmark does not jump up the list.
         let first = r.recent(8)[0].0.clone();
-        r.moved_quietly(&a, Path::new("/y/A.mkv"), Some("Yg==".into()));
+        let moved = |key: &str, path: &str, bookmark: Option<&str>| Moved {
+            key: key.to_owned(),
+            path: PathBuf::from(path),
+            bookmark: bookmark.map(str::to_owned),
+        };
+        r.moved_quietly_all(vec![moved(&a, "/y/A.mkv", Some("Yg=="))]);
         assert_eq!(r.recent(8)[0].0, first);
         assert_eq!(
             r.get(&a).unwrap().path.as_deref(),
             Some(Path::new("/y/A.mkv"))
         );
         assert_eq!(r.get(&a).unwrap().bookmark.as_deref(), Some("Yg=="));
-        assert!(r.moved_quietly("not-kept", Path::new("/z"), None).is_none());
+        assert!(r
+            .moved_quietly_all(vec![moved("not-kept", "/z", None)])
+            .is_empty());
         // Removed from the history: the bookmark goes with it.
         r.forget_recent(Some(&a));
         assert_eq!(r.get(&a).unwrap().bookmark, None);
