@@ -248,7 +248,7 @@ pub fn open_in_browser(app: &AppHandle, word_id: Option<&str>) {
 }
 
 /// Files opened from the system (Finder's or Explorer's "Open with", a drop
-/// on the Dock icon, a second launch with files, Player home's clip): to the
+/// on the Dock icon, a second launch with files, the bundled clip): to the
 /// Player, which comes forward and plays. Nothing else opens (the launch
 /// table's state B).
 pub fn open_media(
@@ -260,12 +260,41 @@ pub fn open_media(
         return false;
     }
     MEDIA_OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
+    to_film_window(app, door);
+    true
+}
+
+/// Files the learner chose in the core's Open panel (`player_window::pick_in_core`):
+/// the film window opens only when a video was chosen, through `door`.
+pub fn open_picked(
+    app: &AppHandle,
+    paths: &[std::path::PathBuf],
+    door: Option<player_window::Door>,
+) -> bool {
+    if !media::open_picked(app, paths) {
+        return false;
+    }
     note_video_opened(app);
     #[cfg(feature = "player-dev")]
-    player_dev::open(app);
+    {
+        let _ = door;
+        player_dev::open(app);
+    }
+    #[cfg(not(feature = "player-dev"))]
+    player_window::open(app, player_window::Opened::File, door);
+    true
+}
+
+/// The film window (or the development page) for files just handed over.
+fn to_film_window(app: &AppHandle, door: player_window::Door) {
+    note_video_opened(app);
+    #[cfg(feature = "player-dev")]
+    {
+        let _ = door;
+        player_dev::open(app);
+    }
     #[cfg(not(feature = "player-dev"))]
     player_window::open(app, player_window::Opened::File, Some(door));
-    true
 }
 
 /// A video was opened: `focus` learns of it.
@@ -323,12 +352,12 @@ fn launch_facts(app: &AppHandle, started: Started) -> launch::Launch {
 fn open_first(app: &AppHandle, first: launch::FirstWindow) {
     match first {
         launch::FirstWindow::Nothing => {}
-        launch::FirstWindow::Player => player_window::open(
-            app,
-            player_window::Opened::Launch,
-            Some(player_window::Door::Launch),
-        ),
-        launch::FirstWindow::Learn => open_web(app, None),
+        // Lexpad's own window, also for a learner who prefers the browser:
+        // the Player tab plays this computer's files, which a browser cannot.
+        launch::FirstWindow::PlayerTab => {
+            main_window::open(app, Some(main_window::WATCH.to_owned()))
+        }
+        launch::FirstWindow::Home => open_web(app, None),
     }
 }
 
@@ -499,10 +528,16 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             player_window::remember(window.app_handle());
             player_window::close_requested(window.app_handle());
         }
+        // The film window exists only while a film is open: once it is gone,
+        // Lexpad's window comes forward on the Player tab (not while quitting).
         (player_window::LABEL, WindowEvent::Destroyed) => {
             player_window::destroyed();
             window_visible::destroyed(player_window::LABEL);
             app_menu::player_closed(window.app_handle());
+            player_window::after_close(
+                window.app_handle(),
+                EXITING.load(std::sync::atomic::Ordering::SeqCst),
+            );
             refresh_dock(window.app_handle(), false);
             after_window_closed(window.app_handle());
         }
@@ -548,13 +583,10 @@ pub fn run() {
                 return;
             }
             // "Lexpad Player" in the Start menu, or a pinned Player's taskbar
-            // button (Windows), starts Lexpad with --player.
+            // button (Windows), starts Lexpad with --player: the Player tab
+            // (launch table G), never an empty film window.
             if args.iter().any(|a| a == player_window::PLAYER_FLAG) {
-                player_window::open(
-                    app,
-                    player_window::Opened::Launch,
-                    Some(player_window::Door::Launch),
-                );
+                open_first(app, launch::FirstWindow::PlayerTab);
             } else {
                 open_again(app);
             }
@@ -664,9 +696,11 @@ pub fn run() {
             let store = session_store(smoke);
             let shortcut = settings.shortcut.clone();
             let start_on_login = settings.start_on_login;
-            app.manage(Arc::new(media::MediaState::new(
+            let media_state = Arc::new(media::MediaState::new(
                 (!smoke).then(|| app.path().app_data_dir().ok()).flatten(),
-            )));
+            ));
+            media_state.warm_up();
+            app.manage(media_state);
             app.manage(screen_awake::ScreenAwake::default());
             app.manage(word_queue::WordQueue::load(
                 (!smoke)
@@ -768,24 +802,19 @@ pub fn run() {
                     .map(|mut f| std::mem::take(&mut *f))
                     .unwrap_or_default(),
             );
+            #[cfg_attr(not(feature = "player-dev"), allow(unused_variables))]
             let opened = open_media(&handle, &files, player_window::Door::File);
             // "Lexpad Player" in the Start menu or a pinned Player's taskbar
-            // button (Windows) starts Lexpad with --player (state G).
+            // button (Windows) starts Lexpad with --player: the launch table
+            // opens the Player tab for it once the app is ready (state G).
             let player_flag = std::env::args().any(|a| a == player_window::PLAYER_FLAG);
-            if player_flag && !opened {
-                player_window::open(
-                    &handle,
-                    player_window::Opened::Launch,
-                    Some(player_window::Door::Launch),
-                );
-            }
             #[cfg(windows)]
             let store_login = msix::started_at_login();
             #[cfg(not(windows))]
             let store_login = false;
-            // Every other first window is decided once the app is ready
-            // (decide_first_window): the Player, Lexpad's
-            // window or nothing, by the launch table.
+            // Every first window is decided once the app is ready
+            // (decide_first_window): Lexpad's window on the Player tab or at
+            // Home, or nothing, by the launch table.
             #[cfg(not(feature = "player-dev"))]
             let _ = STARTED.set(Started {
                 at_login: store_login || std::env::args().any(|a| a == LOGIN_FLAG),
@@ -793,7 +822,7 @@ pub fn run() {
             });
             #[cfg(feature = "player-dev")]
             {
-                let _ = store_login;
+                let _ = (store_login, player_flag);
                 if !opened {
                     player_dev::open(&handle);
                 }
@@ -885,6 +914,7 @@ pub fn run() {
             media::commands::media_recent,
             media::commands::media_recent_remove,
             media::commands::media_recent_clear,
+            media::commands::media_relink,
             media::commands::media_set_remember_recent,
             media::commands::media_prefs,
             commands::words_save,
@@ -902,6 +932,7 @@ pub fn run() {
             player_window::player_on_top,
             player_window::player_buttons,
             player_window::player_take_play,
+            player_window::player_take_film,
             player_window::player_context_menu,
             player_window::player_copy_text,
             player_window::player_home,

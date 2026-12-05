@@ -295,7 +295,7 @@ export interface DefaultPlayerStatus {
   method: 'direct' | 'systemSettings';
 }
 
-/** "Continue watching": a file watched lately on this computer. */
+/** The history of films watched on this computer ("Continue watching", the Player tab). */
 export interface RecentEntry {
   key: string;
   /** Granted again when the file is still where it was. */
@@ -311,7 +311,23 @@ export interface RecentEntry {
   episode?: number;
   /** A JPEG of the frame at `position`. */
   thumb?: string;
+  /**
+   * The Player tab's still at the stop, up to 1920 px wide (lexmedia); also for a `missing` film
+   * when a frame was kept for it.
+   */
+  cover?: string;
 }
+
+/** `media_relink`'s answer: the entry as it now lists, and whether the chosen file is the very same file. */
+export interface Relinked {
+  entry: RecentEntry;
+  same: boolean;
+}
+
+/** `media_recent` with no `limit`: the panel's Continue watching (the core's history::RECENT_DEFAULT). */
+export const RECENT_DEFAULT = 8;
+/** The whole history, as the Player tab asks for it (the core's resume::MAX_ENTRIES). */
+export const RECENT_ALL = 2000;
 
 export interface MediaPrefs {
   rememberRecent: boolean;
@@ -394,6 +410,11 @@ export const media = {
   saveSubtitleOffset: (fileId: string, key: string, offsetMs: number): Promise<void> =>
     invoke('media_subtitle_offset', { fileId, key, offsetMs }),
   episodes: (fileId: string): Promise<Episodes> => invoke('media_episodes', { fileId }),
+  /** The history, newest first: `limit` absent is `RECENT_DEFAULT`, at most `RECENT_ALL`. */
+  recent: (limit?: number): Promise<RecentEntry[]> =>
+    invoke('media_recent', limit === undefined ? {} : { limit }),
+  /** "Find the file…" (Lexpad's window only): the core's Open panel; null when cancelled. */
+  relink: (key: string): Promise<Relinked | null> => invoke('media_relink', { key }),
   /** The file's seconds. */
   saveResume: (fileId: string, position: number, duration: number): Promise<Saved> =>
     invoke('media_resume_save', { fileId, position, duration }),

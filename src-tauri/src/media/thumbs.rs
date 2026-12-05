@@ -2,7 +2,9 @@
 //! `lexmedia://localhost/t/<file id>/<ms>.jpg`, one JPEG per `STEP_S`
 //! seconds of the file, made on demand by FFmpeg (a key-frame seek and one
 //! decoded frame, tone-mapped when the file is HDR), at most `PARALLEL` at
-//! a time, kept in memory up to `CACHE_BYTES`.
+//! a time, kept in memory up to `CACHE_BYTES`. The Player tab's covers
+//! (`covers.rs`, up to `covers::WIDTH` wide, kept on disk) are made the same
+//! way through the same gate (`Thumbs::cover`).
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -60,8 +62,10 @@ impl Default for Thumbs {
     }
 }
 
-fn filters(info: &MediaInfo) -> String {
-    let mut f = format!("scale={WIDTH}:-2:flags=bilinear");
+/// The picture's filters: `scale` first (the frame's width rule), then the
+/// HDR tone map, then the JPEG's pixel format.
+fn filters(info: &MediaInfo, scale: &str) -> String {
+    let mut f = format!("scale={scale}:-2:flags=bilinear");
     if let Some(h @ (Hdr::Pq | Hdr::Hlg)) = info.video.first().and_then(|v| v.hdr) {
         let tin = if h == Hdr::Hlg {
             "arib-std-b67"
@@ -76,7 +80,76 @@ fn filters(info: &MediaInfo) -> String {
     f
 }
 
+/// One JPEG of `path` at `second`, `scale` wide (an FFmpeg width expression).
+async fn jpeg(
+    tools: &Tools,
+    path: &std::path::Path,
+    info: &MediaInfo,
+    second: u64,
+    scale: &str,
+    quality: &str,
+) -> Result<Vec<u8>, String> {
+    let at = format!("{second}");
+    let path_s = path.to_str().ok_or("path")?;
+    let vf = filters(info, scale);
+    let jpeg = tools::output(
+        &tools.ffmpeg,
+        &[
+            "-hide_banner",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-ss",
+            &at,
+            "-i",
+            path_s,
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-vf",
+            &vf,
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "mjpeg",
+            "-q:v",
+            quality,
+            "pipe:1",
+        ],
+        TIMEOUT,
+    )
+    .await?;
+    if jpeg.is_empty() {
+        return Err("no_frame".into());
+    }
+    Ok(jpeg)
+}
+
+/// The cover's width rule: the film's own width, at most `covers::WIDTH`.
+fn cover_scale() -> String {
+    format!("'min({},iw)'", super::covers::WIDTH)
+}
+
+/// The cover's JPEG quality (FFmpeg's 2–31, lower is better): sharper than the
+/// seek bar's small frames, since it fills the hero.
+const COVER_QUALITY: &str = "4";
+
 impl Thumbs {
+    /// The Player tab's cover of `path` at `second` (already snapped): not
+    /// kept in memory (the caller keeps it on disk, `covers.rs`), made through
+    /// the same gate as the seek bar's frames.
+    pub async fn cover(
+        &self,
+        tools: &Tools,
+        path: &std::path::Path,
+        info: &MediaInfo,
+        second: u64,
+    ) -> Result<Vec<u8>, String> {
+        let _permit = self.gate.acquire().await.map_err(|_| "closed")?;
+        jpeg(tools, path, info, second, &cover_scale(), COVER_QUALITY).await
+    }
+
     /// The JPEG of `file_id` at `second` (already snapped).
     pub async fn frame(
         &self,
@@ -91,40 +164,7 @@ impl Thumbs {
             return Ok(b.clone());
         }
         let _permit = self.gate.acquire().await.map_err(|_| "closed")?;
-        let at = format!("{second}");
-        let path_s = path.to_str().ok_or("path")?;
-        let vf = filters(info);
-        let jpeg = tools::output(
-            &tools.ffmpeg,
-            &[
-                "-hide_banner",
-                "-nostdin",
-                "-loglevel",
-                "error",
-                "-ss",
-                &at,
-                "-i",
-                path_s,
-                "-map",
-                "0:v:0",
-                "-frames:v",
-                "1",
-                "-vf",
-                &vf,
-                "-f",
-                "image2pipe",
-                "-c:v",
-                "mjpeg",
-                "-q:v",
-                "6",
-                "pipe:1",
-            ],
-            TIMEOUT,
-        )
-        .await?;
-        if jpeg.is_empty() {
-            return Err("no_frame".into());
-        }
+        let jpeg = jpeg(tools, path, info, second, &WIDTH.to_string(), "6").await?;
         let mut c = self.cache.lock().map_err(|_| "lock")?;
         c.bytes += jpeg.len();
         c.frames.insert(key.clone(), jpeg.clone());
@@ -151,5 +191,10 @@ mod tests {
         assert_eq!(snap(19.9), 10);
         assert_eq!(snap(-3.0), 0);
         assert!(url("abc", 125.0).ends_with("/t/abc/120000.jpg"));
+    }
+
+    #[test]
+    fn covers_are_at_most_1920_wide_and_never_upscaled() {
+        assert_eq!(cover_scale(), "'min(1920,iw)'");
     }
 }

@@ -1,13 +1,14 @@
 //! Which window a launch opens (Player spec `uiux/2026-11-08-player/spec.md`
-//! B1, owner-approved 8 Nov 2026: QB1 Player home for everybody, QB4 no
-//! Start window). Decided by `first_window`, a pure function with a test per
-//! row. A video that opened Lexpad just plays: the decision waits
-//! `FIRST_WINDOW_GRACE` after the app is ready (macOS hands launch documents
-//! over as `RunEvent::Opened` after `setup`).
+//! B1, owner-approved 8 Nov 2026; one-window model of 5 Dec 2026,
+//! `uiux/2026-12-05-desktop-one-window/round-2/spec.md` §1). Decided by
+//! `first_window`, a pure function with a test per row. A video that opened
+//! Lexpad just plays: the decision waits `FIRST_WINDOW_GRACE` after the app
+//! is ready (macOS hands launch documents over as `RunEvent::Opened` after
+//! `setup`).
 //!
-//! The Start window of 0.3.x (`welcome.html`, desktop first-run spec
-//! 2026-10-26) is retired: Player home is the first window now, signed in or
-//! out, and its first-run card says what the Start window said.
+//! Since 5 Dec 2026 a launch opens Lexpad's own window on its Player tab
+//! (`/watch`), never the film window: that window exists only while a film is
+//! open (`player_window`). "Player home" (the film window's own home) is gone.
 
 use std::time::Duration;
 
@@ -39,36 +40,39 @@ pub struct Launch {
 pub enum FirstWindow {
     /// Nothing: the menu-bar / tray icon only.
     Nothing,
-    /// Player home (or the Player with what it was playing).
-    Player,
-    /// Lexpad's window, at Today.
-    Learn,
+    /// Lexpad's window on its Player tab (`main_window::WATCH`), signed in
+    /// or out (signed out it shows its own signed-out screen).
+    PlayerTab,
+    /// Lexpad's window at Home (`/`).
+    Home,
 }
 
 /// The launch table:
-/// B a video opened Lexpad → the Player has it, nothing more;
-/// G `--player` → the Player;
-/// F at login → nothing (or Lexpad's window when Settings asks for it);
-/// otherwise (A, C, D, E) → Player home, unless a signed-in learner chose
-/// Today in Settings. Today needs an account, so signed out it is the Player.
+/// B a video opened Lexpad → the film window has it, nothing more;
+/// G `--player` (the Start menu's "Lexpad Player") → the Player tab;
+/// F at login → nothing (or Lexpad's window at Home when Settings asks for it);
+/// otherwise (A, C, D, E: a launch by hand, the Dock, a second launch) → the
+/// Player tab, unless a signed-in learner chose Today ("When I open Lexpad",
+/// which means Home now). Home needs an account, so signed out it is the
+/// Player tab.
 pub fn first_window(l: Launch) -> FirstWindow {
     if l.opened_file {
         return FirstWindow::Nothing;
     }
     if l.player_flag {
-        return FirstWindow::Player;
+        return FirstWindow::PlayerTab;
     }
     if l.at_login {
         return if l.open_on_launch && l.signed_in {
-            FirstWindow::Learn
+            FirstWindow::Home
         } else {
             FirstWindow::Nothing
         };
     }
     if l.signed_in && l.open_at == OpenAt::Today {
-        FirstWindow::Learn
+        FirstWindow::Home
     } else {
-        FirstWindow::Player
+        FirstWindow::PlayerTab
     }
 }
 
@@ -95,10 +99,10 @@ pub const RESUMED: &str = "resumed";
 /// place a notebook is made, and only Lexpad's window reaches it. Signed in
 /// from one of these, a new account had nowhere to put a word: the card said
 /// "Create a notebook in Lexpad first." and nothing opened (admin audit,
-/// 9 Nov 2026: a third of the desktop sign-ups ended with no notebook). Since
-/// Player home is the first window (0.3.30), most sign-ins start in the
-/// Player, so it follows the same rule (owner, 9 Nov 2026). Lexpad's own
-/// window already goes there by itself.
+/// 9 Nov 2026: a third of the desktop sign-ups ended with no notebook). From
+/// 0.3.30 to the one-window model most sign-ins started in the Player, so it
+/// follows the same rule (owner, 9 Nov 2026). Lexpad's own window already
+/// goes there by itself.
 pub fn opens_setup_after_sign_in(caller: &str, notebooks: Option<usize>) -> bool {
     matches!(
         caller,
@@ -119,37 +123,37 @@ mod tests {
     }
 
     #[test]
-    fn every_launch_opens_player_home_signed_in_or_out() {
+    fn every_launch_opens_the_player_tab_signed_in_or_out() {
         // A (first launch), D (later, signed out), E (signed out after a video).
-        assert_eq!(first_window(base()), FirstWindow::Player);
+        assert_eq!(first_window(base()), FirstWindow::PlayerTab);
         // C: signed in, the default.
         let l = Launch {
             signed_in: true,
             ..base()
         };
-        assert_eq!(first_window(l), FirstWindow::Player);
+        assert_eq!(first_window(l), FirstWindow::PlayerTab);
         let l = Launch {
             signed_in: true,
             open_at: OpenAt::Player,
             ..base()
         };
-        assert_eq!(first_window(l), FirstWindow::Player);
+        assert_eq!(first_window(l), FirstWindow::PlayerTab);
     }
 
     #[test]
-    fn a_learner_who_chose_today_gets_today() {
+    fn a_learner_who_chose_today_gets_home() {
         let l = Launch {
             signed_in: true,
             open_at: OpenAt::Today,
             ..base()
         };
-        assert_eq!(first_window(l), FirstWindow::Learn);
-        // Today needs an account: signed out it is Player home.
+        assert_eq!(first_window(l), FirstWindow::Home);
+        // Home needs an account: signed out it is the Player tab.
         let l = Launch {
             open_at: OpenAt::Today,
             ..base()
         };
-        assert_eq!(first_window(l), FirstWindow::Player);
+        assert_eq!(first_window(l), FirstWindow::PlayerTab);
     }
 
     #[test]
@@ -190,11 +194,11 @@ mod tests {
             open_on_launch: true,
             ..base()
         };
-        assert_eq!(first_window(l), FirstWindow::Learn);
+        assert_eq!(first_window(l), FirstWindow::Home);
     }
 
     #[test]
-    fn the_player_flag_opens_the_player() {
+    fn the_player_flag_opens_the_player_tab_never_an_empty_film_window() {
         // G, even for a learner who chose Today.
         for signed_in in [false, true] {
             let l = Launch {
@@ -203,7 +207,7 @@ mod tests {
                 open_at: OpenAt::Today,
                 ..base()
             };
-            assert_eq!(first_window(l), FirstWindow::Player);
+            assert_eq!(first_window(l), FirstWindow::PlayerTab);
         }
     }
 

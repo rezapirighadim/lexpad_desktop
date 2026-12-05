@@ -143,4 +143,21 @@ Use the installer from the latest `build` run on GitHub (Actions → build → a
       arrive; a video dropped there still opens the Player.
     - See Pro → Continue in your browser opens lexpad.app's checkout in the default browser.
 
+26. **One window, the Player tab (5 Dec 2026, uiux 2026-12-05-desktop-one-window).** Items 1, 2
+    and 24 above describe the earlier windows; where they differ, this item wins.
+    - Start Lexpad, signed in: Lexpad's window opens on the Player tab; no film window. With
+      "When I open Lexpad" set to Today: Home. Signed out: Lexpad's window and its signed-out
+      screen. Start it again from the Start menu: the same window comes forward.
+    - "Lexpad Player" in the Start menu, and a Player button pinned to the taskbar: Lexpad's
+      window on the Player tab, never an empty Player window.
+    - Ctrl+2 with no film: the Player tab. Ctrl+O, the Player tab's Open a video…, the tray's
+      Open a video…: the system's Open panel; Cancel opens nothing; a film opens the Player
+      window and plays.
+    - Close the Player window (its X, Alt+F4, the end summary's Done): Lexpad's window comes
+      forward on the Player tab (opened if it was closed). Quit from the tray with a film open:
+      Lexpad quits, nothing comes forward.
+    - A film in the history that was moved: "Find the file…" opens the Open panel in its old
+      folder when that folder still exists, the film's type first and "All files" second;
+      choosing it plays from where it stopped.
+
 Report anything that differs, with a screenshot, in the to-do list.

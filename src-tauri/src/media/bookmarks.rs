@@ -23,7 +23,7 @@ use base64::Engine as _;
 /// The system's bookmarks: make one for a path the app can read now, resolve one back to a URL and
 /// its path (and whether it is stale), and start or stop the access a resolved URL carries.
 pub trait System: Send + Sync {
-    type Url: Send + Sync;
+    type Url: Clone + Send + Sync;
     fn create(&self, path: &Path) -> Option<Vec<u8>>;
     fn resolve(&self, data: &[u8]) -> Option<Resolved<Self::Url>>;
     fn start(&self, url: &Self::Url) -> bool;
@@ -48,6 +48,11 @@ pub struct Bookmarks<S: System> {
     enabled: bool,
     /// The bookmark of each film this run learnt of, by its path now.
     known: Mutex<HashMap<PathBuf, Vec<u8>>>,
+    /// Resolving is the slow part (measured 5 Dec 2026: milliseconds a bookmark, tens of them for a
+    /// moved film), so each is resolved once a run: the URL by its path, and the path each kept
+    /// bookmark led to. Listing the history again, or opening a film from it, resolves nothing.
+    urls: Mutex<HashMap<PathBuf, S::Url>>,
+    learned: Mutex<HashMap<String, PathBuf>>,
     /// Films whose access is started, with how many sessions use it.
     open: Mutex<HashMap<PathBuf, (S::Url, usize)>>,
 }
@@ -66,6 +71,8 @@ impl<S: System> Bookmarks<S> {
             system,
             enabled,
             known: Mutex::new(HashMap::new()),
+            urls: Mutex::new(HashMap::new()),
+            learned: Mutex::new(HashMap::new()),
             open: Mutex::new(HashMap::new()),
         }
     }
@@ -85,10 +92,33 @@ impl<S: System> Bookmarks<S> {
 
     /// A kept bookmark (base64): where its film is now, remembered for `begin`; a stale one is made
     /// again inside a short access (`refreshed`). None when it no longer resolves (deleted).
+    /// Resolved once a run: a bookmark learnt before answers from memory (`refreshed` none).
     pub fn learn(&self, kept: &str) -> Option<Reached> {
         if !self.enabled {
             return None;
         }
+        let before = self.learned.lock().ok().and_then(|l| l.get(kept).cloned());
+        if let Some(path) = before {
+            return Some(Reached {
+                path,
+                refreshed: None,
+            });
+        }
+        self.resolve_kept(kept)
+    }
+
+    /// `learn` again from the system, whatever this run learnt: the film may have moved since.
+    pub fn relearn(&self, kept: &str) -> Option<Reached> {
+        if !self.enabled {
+            return None;
+        }
+        if let Ok(mut l) = self.learned.lock() {
+            l.remove(kept);
+        }
+        self.resolve_kept(kept)
+    }
+
+    fn resolve_kept(&self, kept: &str) -> Option<Reached> {
         let data = decode(kept)?;
         let r = self.system.resolve(&data)?;
         let mut refreshed = None;
@@ -106,10 +136,36 @@ impl<S: System> Bookmarks<S> {
         if let Ok(mut known) = self.known.lock() {
             known.insert(r.path.clone(), keep);
         }
+        if let Ok(mut urls) = self.urls.lock() {
+            urls.insert(r.path.clone(), r.url);
+        }
+        if let Ok(mut learned) = self.learned.lock() {
+            learned.insert(kept.to_owned(), r.path.clone());
+            if let Some(fresh) = &refreshed {
+                learned.insert(fresh.clone(), r.path.clone());
+            }
+        }
         Some(Reached {
             path: r.path,
             refreshed,
         })
+    }
+
+    /// A kept bookmark (base64) of a film whose path still answers (the listing's plain stat
+    /// passed): remembered for `begin` without resolving it, which is the slow part. A path this run
+    /// already knows keeps what it learnt.
+    pub fn remember(&self, path: &Path, kept: &str) {
+        if !self.enabled {
+            return;
+        }
+        let Ok(mut known) = self.known.lock() else {
+            return;
+        };
+        if !known.contains_key(path) {
+            if let Some(data) = decode(kept) {
+                known.insert(path.to_path_buf(), data);
+            }
+        }
     }
 
     /// Starts the access to a film whose bookmark this run knows (counted; the first start resolves
@@ -125,13 +181,23 @@ impl<S: System> Bookmarks<S> {
             *n += 1;
             return;
         }
-        let data = self.known.lock().ok().and_then(|k| k.get(path).cloned());
-        let Some(data) = data else { return };
-        let Some(r) = self.system.resolve(&data) else {
-            return;
+        let url = self.urls.lock().ok().and_then(|u| u.get(path).cloned());
+        let url = match url {
+            Some(url) => url,
+            None => {
+                let data = self.known.lock().ok().and_then(|k| k.get(path).cloned());
+                let Some(data) = data else { return };
+                let Some(r) = self.system.resolve(&data) else {
+                    return;
+                };
+                if let Ok(mut urls) = self.urls.lock() {
+                    urls.insert(path.to_path_buf(), r.url.clone());
+                }
+                r.url
+            }
         };
-        if self.system.start(&r.url) {
-            open.insert(path.to_path_buf(), (r.url, 1));
+        if self.system.start(&url) {
+            open.insert(path.to_path_buf(), (url, 1));
         }
     }
 
@@ -167,6 +233,12 @@ impl<S: System> Bookmarks<S> {
     pub fn forget(&self, path: &Path) {
         if let Ok(mut known) = self.known.lock() {
             known.remove(path);
+        }
+        if let Ok(mut urls) = self.urls.lock() {
+            urls.remove(path);
+        }
+        if let Ok(mut learned) = self.learned.lock() {
+            learned.retain(|_, p| p != path);
         }
     }
 
@@ -264,6 +336,12 @@ pub type AppBookmarks = Bookmarks<system::Mac>;
 
 pub fn for_this_build() -> AppBookmarks {
     Bookmarks::new(system::Mac, crate::config::MAS)
+}
+
+/// The system's real bookmarks, on or off whatever the build (tests: the Mac App Store path headless).
+#[cfg(test)]
+pub fn real(enabled: bool) -> AppBookmarks {
+    Bookmarks::new(system::Mac, enabled)
 }
 
 #[cfg(test)]
@@ -390,6 +468,66 @@ mod tests {
         b.forget(&film());
         b.begin(&film());
         assert_eq!(b.system.starts.load(Ordering::SeqCst), 0);
+    }
+
+    /// Counts the system's resolutions (the slow call).
+    struct Counting(Fake, AtomicUsize);
+
+    impl System for Counting {
+        type Url = PathBuf;
+        fn create(&self, path: &Path) -> Option<Vec<u8>> {
+            self.0.create(path)
+        }
+        fn resolve(&self, data: &[u8]) -> Option<Resolved<PathBuf>> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            self.0.resolve(data)
+        }
+        fn start(&self, url: &PathBuf) -> bool {
+            self.0.start(url)
+        }
+        fn stop(&self, url: &PathBuf) {
+            self.0.stop(url)
+        }
+    }
+
+    #[test]
+    fn a_bookmark_is_resolved_once_a_run() {
+        let kept = Bookmarks::new(Fake::default(), true).make(&film()).unwrap();
+        let b = Bookmarks::new(Counting(Fake::default(), AtomicUsize::new(0)), true);
+        let resolved = || b.system.1.load(Ordering::SeqCst);
+        // Listing, listing again, reading inside an access, opening: one resolution.
+        assert_eq!(b.learn(&kept).unwrap().path, film());
+        assert_eq!(b.learn(&kept).unwrap().path, film());
+        b.with_access(&film(), || ());
+        b.begin(&film());
+        b.end(&film());
+        assert_eq!(resolved(), 1);
+        // Asked again from the system (the film may have moved): once more.
+        assert_eq!(b.relearn(&kept).unwrap().path, film());
+        assert_eq!(resolved(), 2);
+        // Forgotten: nothing is left to answer from memory.
+        b.forget(&film());
+        b.begin(&film());
+        assert_eq!(b.started(), 0);
+        b.learn(&kept);
+        assert_eq!(resolved(), 3);
+    }
+
+    #[test]
+    fn a_film_whose_path_answers_is_remembered_without_resolving() {
+        let first = Bookmarks::new(Fake::default(), true);
+        let kept = first.make(&film()).unwrap();
+        let b = Bookmarks::new(Fake::default(), true);
+        b.remember(&film(), &kept);
+        // Opening it still starts its access (resolved only then).
+        b.begin(&film());
+        assert_eq!(b.started(), 1);
+        b.end(&film());
+        // Elsewhere nothing is kept.
+        let off = Bookmarks::new(Fake::default(), false);
+        off.remember(&film(), &kept);
+        off.begin(&film());
+        assert_eq!(off.system.starts.load(Ordering::SeqCst), 0);
     }
 
     #[test]

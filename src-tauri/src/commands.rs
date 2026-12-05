@@ -833,7 +833,8 @@ pub fn open_everywhere(app: AppHandle) -> Result<(), String> {
 
 /// The panel's "Watch a video…" row (spec A2): puts the panel away and opens
 /// the Player through the tray, to play `file_id` (its Continue form, an id
-/// from `media_recent`) or to the open dialog.
+/// from `media_recent`) or to the Open panel (the core's with no film open:
+/// the film window only for a chosen film).
 #[tauri::command]
 pub fn panel_watch(app: AppHandle, file_id: Option<String>) -> Result<(), String> {
     panel::hide(&app, false);
@@ -858,17 +859,18 @@ pub async fn video_hint(
     Ok(claimed.map(str::to_string))
 }
 
-/// The hint's "Open…": the card goes, and the Player opens its file dialog.
+/// The hint's "Open…": the card goes, and the Open panel shows (the core's
+/// with no film open); the film window opens only for a chosen film.
 #[tauri::command]
 pub fn open_player_pick(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     *state.capture.lock().map_err(|_| "lock")? = None;
     popup::hide(&app);
-    crate::player_window::open(
+    crate::player_window::open_through(
         &app,
-        crate::player_window::Opened::Pick,
+        true,
+        None,
         Some(crate::player_window::Door::PopupHint),
-    );
-    Ok(())
+    )
 }
 
 /// The longest report payload the popup may hand over: the card's text,

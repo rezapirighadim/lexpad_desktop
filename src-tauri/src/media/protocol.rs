@@ -6,14 +6,17 @@
 //! - `GET /f/<session>` with a `Range`: the file itself, for `Direct`
 //!   sessions (`<video src>`), at most `MAX_RANGE` per answer.
 //! - `GET /t/<file>/<ms>.jpg`: a frame of a granted file (`thumbs`).
+//! - `GET /c/<key>/<ms>.jpg`: the Player tab's cover of a history entry
+//!   (`covers`): made while its film can be read, else the frame kept for it.
 //! - `GET /s/<session>/<run>?from=<offset>`: the next bytes of a streamed
 //!   run (see `stream`); the answer's `X-Lexmedia-Next` is the offset to ask
 //!   for next, `X-Lexmedia-End: 1` says the run is over, 204 means "nothing
 //!   yet, ask again", 410 that the run was replaced.
 //!
-//! Only the windows that may play (Lexpad's window and the development
-//! page) are answered; a session id is 128 random bits and is only ever
-//! handed to the window that opened it.
+//! Only the player windows and Lexpad's window are answered, and the streams
+//! (`/f/`, `/s/`) only to the windows that play (`STREAM_WINDOWS`): Lexpad's
+//! window loads pictures only. A session id is 128 random bits and is only
+//! ever handed to the window that opened it.
 
 use std::io::SeekFrom;
 use std::sync::Arc;
@@ -33,6 +36,18 @@ const MAX_RANGE: u64 = 4 * 1024 * 1024;
 /// development page, and Lexpad's window (whose drops and picks go to the
 /// Player; it keeps the right to load frames for its Watch page).
 pub const PLAYER_WINDOWS: &[&str] = &["player", "player-mini", "player-dev", "main"];
+/// The windows that play, the only ones answered a stream (`/f/`, `/s/`).
+pub const STREAM_WINDOWS: &[&str] = &["player", "player-mini", "player-dev"];
+
+/// Whether `webview` may ask for `route` (the address's first part): pictures
+/// (`t`, `c`) for every window in `PLAYER_WINDOWS`, streams only for
+/// `STREAM_WINDOWS`.
+pub fn may_load(webview: &str, route: &str) -> bool {
+    match route {
+        "f" | "s" => STREAM_WINDOWS.contains(&webview),
+        _ => PLAYER_WINDOWS.contains(&webview),
+    }
+}
 
 /// The scheme's origin as the page must write it.
 pub fn base_url() -> &'static str {
@@ -113,9 +128,13 @@ pub async fn handle<R: Runtime>(
     let path = req.uri().path().to_owned();
     let query = req.uri().query().unwrap_or("").to_owned();
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    if !may_load(webview, parts.first().copied().unwrap_or("")) {
+        return error(StatusCode::FORBIDDEN, "not a player window");
+    }
     match parts.as_slice() {
         ["f", sid] => file(&state, sid, &req).await,
         ["t", file_id, name] => thumb(&state, file_id, name).await,
+        ["c", key, name] => cover(&state, key, name).await,
         ["s", sid, run] => {
             let from = query
                 .split('&')
@@ -218,6 +237,23 @@ async fn thumb_frame(state: &MediaState, file_id: &str, name: &str) -> Response<
     }
 }
 
+async fn cover(state: &MediaState, key: &str, name: &str) -> Response<Vec<u8>> {
+    let Some(ms) = name
+        .strip_suffix(".jpg")
+        .and_then(|n| n.parse::<u64>().ok())
+    else {
+        return error(StatusCode::BAD_REQUEST, "frame");
+    };
+    match state.cover(key, ms).await {
+        Ok(jpeg) => reply(
+            StatusCode::OK,
+            jpeg,
+            &[("Content-Type", "image/jpeg".into())],
+        ),
+        Err(e) => error(StatusCode::NOT_FOUND, &e),
+    }
+}
+
 async fn pull(state: &MediaState, sid: &str, run_id: u64, from: u64) -> Response<Vec<u8>> {
     let Some(session) = state.session(sid) else {
         return error(StatusCode::NOT_FOUND, "no such session");
@@ -270,6 +306,23 @@ async fn pull(state: &MediaState, sid: &str, run_id: u64, from: u64) -> Response
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lexpads_window_loads_pictures_and_only_the_players_get_streams() {
+        for w in ["player", "player-mini", "player-dev", "main"] {
+            assert!(may_load(w, "t"), "{w}");
+            assert!(may_load(w, "c"), "{w}");
+        }
+        for route in ["f", "s"] {
+            assert!(may_load("player", route));
+            assert!(!may_load("main", route), "Lexpad's window never plays");
+        }
+        for w in ["panel", "popup", "settings", ""] {
+            for route in ["t", "c", "f", "s"] {
+                assert!(!may_load(w, route), "{w} {route}");
+            }
+        }
+    }
 
     #[test]
     fn ranges() {
