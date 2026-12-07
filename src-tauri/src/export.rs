@@ -25,8 +25,9 @@ use tauri_plugin_opener::OpenerExt as _;
 
 use crate::api::Failure;
 
-/// The kinds of file an export may be, by extension (lower case).
-const KINDS: [&str; 3] = ["json", "csv", "txt"];
+/// The kinds of file an export may be, by extension (lower case). `apkg` is
+/// the Anki deck the page builds (a zip of a SQLite file, which nothing runs).
+const KINDS: [&str; 4] = ["json", "csv", "txt", "apkg"];
 /// The longest name accepted, in bytes: well inside every file system's 255.
 const NAME_MAX: usize = 120;
 /// How many numbered names are tried before giving up.
@@ -143,6 +144,8 @@ mod tests {
             "words (2).csv",
             "notes_1.txt",
             "lexpad-français-2026-11-22.json",
+            "Lexpad English words 7 Dec 2026.apkg",
+            "Lexpad واژه های فارسی من 7 Dec 2026.APKG",
         ] {
             assert_eq!(safe_name(good), Some(good), "{good}");
         }
