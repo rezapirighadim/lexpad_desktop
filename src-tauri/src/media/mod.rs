@@ -545,6 +545,106 @@ fn hand_over<R: Runtime>(app: &AppHandle<R>, state: &MediaState, dropped: Droppe
     }
 }
 
+/// Continue watching as the "minutes left" note sees it (`notify::film`): the same films the
+/// panel lists (`history.rs`), each said to be on disk only when it is there now.
+pub fn film_candidates(state: &MediaState) -> Vec<crate::notify::film::Candidate> {
+    state
+        .recent(history::RECENT_DEFAULT)
+        .into_iter()
+        .map(|dto| crate::notify::film::Candidate {
+            words: state.resume.get(&dto.key).map_or(0, |e| e.words),
+            file_name: dto.name,
+            position: dto.position,
+            duration: dto.duration,
+            watched: dto.watched,
+            updated: dto.updated,
+            on_disk: !dto.missing,
+            key: dto.key,
+        })
+        .collect()
+}
+
+/// A remembered film that is not where it was, for Player home's message.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingFilm {
+    /// The resume key: Continue watching's tile with the missing state.
+    pub key: String,
+    /// The file's name (the page cleans it as it does the tile's).
+    pub name: String,
+    /// Where it was left, in seconds.
+    pub position: f64,
+}
+
+/// Opens a film from the history in the Player, where it was left (a click
+/// on the "minutes left" note). `Err` when the file is no longer there, or
+/// the history no longer knows it (then without a name).
+pub fn open_recent(app: &AppHandle, key: &str) -> Result<(), Option<MissingFilm>> {
+    let state = app.try_state::<Arc<MediaState>>().ok_or(None)?;
+    let entry = state.resume.get(key).ok_or(None)?;
+    let missing = || {
+        Some(MissingFilm {
+            key: key.to_owned(),
+            name: entry.name.clone().unwrap_or_default(),
+            position: entry.position,
+        })
+    };
+    let found = {
+        let _one = state.listing.lock();
+        state.library().find(key)
+    };
+    let path = found
+        .and_then(|(_, file)| file)
+        .and_then(|f| state.files.path(&f.id))
+        .ok_or_else(missing)?;
+    let opened = state.bookmarks.with_access(&path, || {
+        path.is_file()
+            && crate::open_media(
+                app,
+                std::slice::from_ref(&path),
+                crate::player_window::Door::File,
+            )
+    });
+    if opened {
+        Ok(())
+    } else {
+        Err(missing())
+    }
+}
+
+/// How lately a film's position must have been saved for a word to count
+/// for it: the Player saves it every few seconds while playing and on pause,
+/// so a film paused this long ago while the learner reads its subtitles
+/// still counts, and a session left open behind another film does not.
+pub const PLAYING_FRESH_S: i64 = 30 * 60;
+
+/// The history key of the film being watched now (a word saved from the
+/// Player is counted for it): of the films still open, the one whose
+/// position was saved last, within [`PLAYING_FRESH_S`].
+pub fn playing_key(state: &MediaState) -> Option<String> {
+    let sessions = state.sessions.lock().ok()?.clone();
+    let open: Vec<(String, Option<i64>)> = sessions
+        .iter()
+        .filter_map(|s| {
+            let size = std::fs::metadata(&s.path).ok()?.len();
+            let key = resume::key_for(&s.path, size);
+            let updated = state.resume.get(&key).map(|e| e.updated);
+            Some((key, updated))
+        })
+        .collect();
+    watching(&open, chrono::Utc::now().timestamp())
+}
+
+/// [`playing_key`]'s rule over the open films' keys and when each one's
+/// position was last saved (`None`: never).
+pub fn watching(open: &[(String, Option<i64>)], now: i64) -> Option<String> {
+    open.iter()
+        .filter_map(|(k, t)| t.map(|t| (k, t)))
+        .filter(|(_, t)| now - t <= PLAYING_FRESH_S && *t <= now + 60)
+        .max_by_key(|(_, t)| *t)
+        .map(|(k, _)| k.clone())
+}
+
 /// The Player's window (the desktop glue makes it: the web app at `#/player`).
 pub const PLAYER_LABEL: &str = "player";
 
@@ -600,6 +700,46 @@ mod tests {
             "/no/such/file.mkv".into(),
         ]);
         assert_eq!(found, vec![PathBuf::from(me)]);
+    }
+
+    #[test]
+    fn a_word_counts_for_the_film_watched_now_not_one_left_open() {
+        let now = 1_000_000;
+        let open = |v: &[(&str, Option<i64>)]| -> Vec<(String, Option<i64>)> {
+            v.iter().map(|(k, t)| ((*k).to_owned(), *t)).collect()
+        };
+        // An older session still open behind the film playing now.
+        assert_eq!(
+            watching(
+                &open(&[("new", Some(now - 5)), ("old", Some(now - 600))]),
+                now
+            )
+            .as_deref(),
+            Some("new")
+        );
+        // The order sessions were opened in does not decide it.
+        assert_eq!(
+            watching(
+                &open(&[("old", Some(now - 600)), ("new", Some(now - 5))]),
+                now
+            )
+            .as_deref(),
+            Some("new")
+        );
+        // Paused a while ago (reading the subtitles): still that film.
+        assert_eq!(
+            watching(&open(&[("a", Some(now - PLAYING_FRESH_S))]), now).as_deref(),
+            Some("a")
+        );
+        // Nothing saved lately, or never: no film.
+        assert_eq!(
+            watching(
+                &open(&[("a", Some(now - PLAYING_FRESH_S - 1)), ("b", None)]),
+                now
+            ),
+            None
+        );
+        assert_eq!(watching(&[], now), None);
     }
 }
 

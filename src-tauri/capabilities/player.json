@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "player",
-  "description": "The Lexpad Player's window (the web app's /player route): the media engine (files only by the ids the core gave for what the learner dropped or chose; the stream over the lexmedia scheme), words saved from it (to the notebook, or kept until sign-in), the add-a-word card's calls (the account's notebooks, a meaning, an add, the report form), connecting in the browser, every API call through the core as Lexpad's window has, opening Lexpad's window at an app path, and its own window: moving it by its top edge, minimising, maximising, closing, full screen, the mini player kept on top, the Mac's window buttons, its right-click menu (the system's menu, drawn by the core from the items the page names), Copy Line (plain text onto the clipboard), and its line tools: the Playback menu's check marks and Say rows, and the system's microphone or speech-recognition privacy setting (by name, never an address). Nothing else: no file system, no shell, no other window.",
+  "description": "The Lexpad Player's window (the web app's /player route): the media engine (files only by the ids the core gave for what the learner dropped or chose; the stream over the lexmedia scheme), words saved from it (to the notebook, or kept until sign-in), the server's message signals (Player home's phone row), the store's own rating dialog when the server allows it, the film a clicked note could not find, the add-a-word card's calls (the account's notebooks, a meaning, an add, the report form), connecting in the browser, every API call through the core as Lexpad's window has, opening Lexpad's window at an app path, and its own window: moving it by its top edge, minimising, maximising, closing, full screen, the mini player kept on top, the Mac's window buttons, its right-click menu (the system's menu, drawn by the core from the items the page names), Copy Line (plain text onto the clipboard), and its line tools: the Playback menu's check marks and Say rows, and the system's microphone or speech-recognition privacy setting (by name, never an address). Nothing else: no file system, no shell, no other window.",
   "windows": ["player"],
   "permissions": [
     "core:event:allow-listen",
@@ -14,6 +14,9 @@
     "core:window:allow-is-fullscreen",
     "core:window:allow-set-title",
     "allow-api-fetch",
+    "allow-message-signals",
+    "allow-review-request",
+    "allow-player-take-film-missing",
     "allow-main-signed-in",
     "allow-screen-awake",
     "allow-connect",
