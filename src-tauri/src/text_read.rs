@@ -648,7 +648,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn windows_has_no_reader() {
-        assert!(!AVAILABLE);
+        const { assert!(!AVAILABLE) };
         assert_eq!(languages().unwrap_err().code(), "failed");
     }
 
