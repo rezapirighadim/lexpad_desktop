@@ -123,6 +123,54 @@
         <string>org.w3.webvtt</string>
       </array>
     </dict>
+    <!-- A PDF or a picture opens in the Reader (main_window::opened), as
+         when it is dropped on Lexpad's window. Alternate: Lexpad never
+         becomes the default app for them. -->
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>PDF</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>pdf</string>
+      </array>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>com.adobe.pdf</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Picture</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>png</string>
+        <string>jpg</string>
+        <string>jpeg</string>
+        <string>heic</string>
+        <string>heif</string>
+        <string>webp</string>
+        <string>gif</string>
+        <string>bmp</string>
+      </array>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.png</string>
+        <string>public.jpeg</string>
+        <string>public.heic</string>
+        <string>public.heif</string>
+        <string>org.webmproject.webp</string>
+        <string>com.compuserve.gif</string>
+        <string>com.microsoft.bmp</string>
+      </array>
+    </dict>
   </array>
   <!-- Signing in (auth.rs, RFC 8252 section 7.1): the browser comes back to
        lexpad://auth/callback, which macOS opens in Lexpad. This copy may not

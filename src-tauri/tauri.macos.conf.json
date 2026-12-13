@@ -61,6 +61,28 @@
         "role": "Viewer",
         "rank": "Alternate",
         "contentTypes": ["app.lexpad.subrip", "app.lexpad.ssa", "org.w3.webvtt"]
+      },
+      {
+        "name": "PDF",
+        "ext": ["pdf"],
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": ["com.adobe.pdf"]
+      },
+      {
+        "name": "Picture",
+        "ext": ["png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "bmp"],
+        "role": "Viewer",
+        "rank": "Alternate",
+        "contentTypes": [
+          "public.png",
+          "public.jpeg",
+          "public.heic",
+          "public.heif",
+          "org.webmproject.webp",
+          "com.compuserve.gif",
+          "com.microsoft.bmp"
+        ]
       }
     ]
   }
