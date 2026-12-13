@@ -473,25 +473,174 @@ pub fn dropped(app: &AppHandle, paths: &[std::path::PathBuf]) {
     let Some(path) = drop_candidate(paths) else {
         return;
     };
-    let Ok(meta) = std::fs::metadata(path) else {
-        return;
-    };
-    let Some(name) = drop_name(path).filter(|_| meta.is_file()) else {
-        return;
-    };
+    if let Some(file) = offer(path) {
+        let _ = app.emit_to(LABEL, FILE_DROPPED_EVENT, file);
+    }
+}
+
+/// Puts one file in the slot the page takes it from (`take_drop`), under a
+/// new id: what the page is told of it. Nothing when it is not a file.
+fn offer(path: &std::path::Path) -> Option<Dropped> {
+    let meta = std::fs::metadata(path).ok()?;
+    let name = drop_name(path).filter(|_| meta.is_file())?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     if let Ok(mut d) = DROPPED.lock() {
         *d = Some((id.clone(), path.to_owned()));
     }
-    let _ = app.emit_to(
-        LABEL,
-        FILE_DROPPED_EVENT,
-        Dropped {
-            id,
-            name,
-            size: meta.len(),
-        },
-    );
+    Some(Dropped {
+        id,
+        name,
+        size: meta.len(),
+    })
+}
+
+/// Whether the file `id` still waits for the page (not taken, not replaced
+/// by a newer drop, the window not closed).
+fn waiting(id: &str) -> bool {
+    DROPPED
+        .lock()
+        .is_ok_and(|d| d.as_ref().is_some_and(|(w, _)| w == id))
+}
+
+/* ------------------------------------------- files opened with Lexpad */
+
+/// The PDFs and pictures "Open with Lexpad" hands to Lexpad's window, where
+/// the Reader opens them as if they were dropped on it (front
+/// `features/reader/open/fileNames.ts`, `readerKindOf`). Kept in step with
+/// the PDF and Picture document types (tauri.macos.conf.json,
+/// Info.mas.plist; `mas_bundle.rs` checks both).
+pub const READER_PDF_EXTS: &[&str] = &["pdf"];
+pub const READER_PICTURE_EXTS: &[&str] =
+    &["png", "jpg", "jpeg", "heic", "heif", "webp", "gif", "bmp"];
+
+/// Where a file opened with Lexpad (Finder's "Open with", a double-click,
+/// a launch with documents, Windows' argv) goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenedFor {
+    /// A video or a subtitle file: the Player, as before.
+    Player,
+    /// A PDF or a picture: the Reader in Lexpad's window.
+    Reader,
+    /// Anything else: left alone.
+    Nothing,
+}
+
+/// Where `path` goes, by its extension.
+pub fn opened_for(path: &std::path::Path) -> OpenedFor {
+    use crate::media::files::{ext_of, kind_of, Kind};
+    match kind_of(path) {
+        Kind::Video | Kind::Subtitle => OpenedFor::Player,
+        _ => {
+            let ext = ext_of(path);
+            if READER_PDF_EXTS.contains(&ext.as_str())
+                || READER_PICTURE_EXTS.contains(&ext.as_str())
+            {
+                OpenedFor::Reader
+            } else {
+                OpenedFor::Nothing
+            }
+        }
+    }
+}
+
+/// The one file of those opened that goes to the Reader: the first PDF or
+/// picture. The window takes one file at a time, as a drop does.
+pub fn reader_file(paths: &[std::path::PathBuf]) -> Option<&std::path::Path> {
+    paths
+        .iter()
+        .map(|p| p.as_path())
+        .find(|p| opened_for(p) == OpenedFor::Reader)
+}
+
+/// How long the core waits for the page to listen for files (a cold launch
+/// builds the window and loads the app first), and how often it looks.
+const LISTEN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const LISTEN_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+/// When the page answers that it has no event listeners at all for this
+/// long, Tauri's own bookkeeping is not where `LISTENING_JS` looks (a newer
+/// Tauri): the file is told at once rather than after `LISTEN_WAIT`.
+const NO_LISTENERS_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Asks the page whether anything listens for `FILE_DROPPED_EVENT`: Tauri 2
+/// keeps each `listen` of the page in this object, keyed by event (`tauri`
+/// crate, `event::listen_js_script`). "yes", "no", or "none" when the page
+/// has no listeners yet (not loaded, or a Tauri that keeps them elsewhere).
+const LISTENING_JS: &str = "(function(){var o=window['__internal_unstable_listeners_object_id__'];\
+if(!o)return 'none';var e=o['lexpad:file-dropped'];\
+return e&&Object.getOwnPropertyNames(e).length>0?'yes':'no';})()";
+
+/// What the page said to `LISTENING_JS` (the value comes back as JSON).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listening {
+    Yes,
+    No,
+    /// No listeners at all, or no answer.
+    Unknown,
+}
+
+pub fn parse_listening(answer: &str) -> Listening {
+    match answer.trim().trim_matches('"') {
+        "yes" => Listening::Yes,
+        "no" => Listening::No,
+        _ => Listening::Unknown,
+    }
+}
+
+/// A PDF or a picture opened with Lexpad: Lexpad's window comes forward and
+/// its page hears of the file exactly as of a drop (`FILE_DROPPED_EVENT`,
+/// then `main_take_drop`), so the Reader opens it. At a cold launch the
+/// page is not listening yet: the file waits in the drop slot and is told
+/// once the page listens (or after `LISTEN_WAIT`, in case it never says).
+pub fn opened(app: &AppHandle, path: &std::path::Path) {
+    let Some(file) = offer(path) else {
+        return;
+    };
+    open(app, None);
+    let app = app.clone();
+    std::thread::spawn(move || tell_when_listening(&app, file));
+}
+
+fn tell_when_listening(app: &AppHandle, file: Dropped) {
+    let started = std::time::Instant::now();
+    let mut no_listeners_since: Option<std::time::Instant> = None;
+    loop {
+        if !waiting(&file.id) {
+            return;
+        }
+        let heard = listening(app);
+        if heard == Listening::Yes || started.elapsed() >= LISTEN_WAIT {
+            break;
+        }
+        if heard == Listening::Unknown {
+            let since = *no_listeners_since.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed() >= NO_LISTENERS_WAIT {
+                break;
+            }
+        } else {
+            no_listeners_since = None;
+        }
+        std::thread::sleep(LISTEN_POLL);
+    }
+    if waiting(&file.id) {
+        let _ = app.emit_to(LABEL, FILE_DROPPED_EVENT, file);
+    }
+}
+
+/// Whether Lexpad's page listens for dropped files now (`LISTENING_JS`).
+fn listening(app: &AppHandle) -> Listening {
+    let Some(win) = app.get_webview_window(LABEL) else {
+        return Listening::Unknown;
+    };
+    let (tx, rx) = std::sync::mpsc::channel();
+    let asked = win.eval_with_callback(LISTENING_JS, move |answer| {
+        let _ = tx.send(answer);
+    });
+    if asked.is_err() {
+        return Listening::Unknown;
+    }
+    rx.recv_timeout(std::time::Duration::from_secs(1))
+        .map(|a| parse_listening(&a))
+        .unwrap_or(Listening::Unknown)
 }
 
 /// The bytes of the dropped file `id`, once: the slot is emptied. Refused when
@@ -515,6 +664,9 @@ pub fn take_drop(id: &str) -> Result<Vec<u8>, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tests that use the one drop slot run one at a time.
+    static SLOT: Mutex<()> = Mutex::new(());
 
     #[test]
     fn only_one_dropped_file_reaches_the_page_by_its_name() {
@@ -549,7 +701,94 @@ mod tests {
     }
 
     #[test]
+    fn opened_pdfs_and_pictures_go_to_the_reader_videos_and_subtitles_to_the_player() {
+        use std::path::Path;
+        for f in [
+            "/a/Book.pdf",
+            "/a/Book.PDF",
+            "/a/page.png",
+            "/a/IMG_0001.HEIC",
+            "/a/photo.heif",
+            "/a/scan.jpg",
+            "/a/scan.jpeg",
+            "/a/shot.webp",
+            "/a/anim.gif",
+            "/a/old.bmp",
+        ] {
+            assert_eq!(opened_for(Path::new(f)), OpenedFor::Reader, "{f}");
+        }
+        for f in [
+            "/a/Film.mp4",
+            "/a/Film.mkv",
+            "/a/Film.srt",
+            "/a/Film.vtt",
+            "/a/Film.ass",
+        ] {
+            assert_eq!(opened_for(Path::new(f)), OpenedFor::Player, "{f}");
+        }
+        for f in [
+            "/a/notes.txt",
+            "/a/vocab.db",
+            "/a/page.tiff",
+            "/a/draw.svg",
+            "/a/Film.sub",
+            "/a/README",
+            "/a/archive.zip",
+        ] {
+            assert_eq!(opened_for(Path::new(f)), OpenedFor::Nothing, "{f}");
+        }
+    }
+
+    #[test]
+    fn the_first_pdf_or_picture_of_those_opened_goes_to_the_reader() {
+        use std::path::{Path, PathBuf};
+        let opened = vec![
+            PathBuf::from("/a/notes.txt"),
+            PathBuf::from("/a/page.png"),
+            PathBuf::from("/a/Book.pdf"),
+        ];
+        assert_eq!(reader_file(&opened), Some(Path::new("/a/page.png")));
+        assert_eq!(reader_file(&[PathBuf::from("/a/notes.txt")]), None);
+        assert_eq!(reader_file(&[]), None);
+    }
+
+    #[test]
+    fn what_the_page_says_about_listening_is_read() {
+        assert_eq!(parse_listening("\"yes\""), Listening::Yes);
+        assert_eq!(parse_listening("yes"), Listening::Yes);
+        assert_eq!(parse_listening("\"no\""), Listening::No);
+        assert_eq!(parse_listening("\"none\""), Listening::Unknown);
+        assert_eq!(parse_listening(""), Listening::Unknown);
+        assert_eq!(parse_listening("null"), Listening::Unknown);
+        // The script asks for the very event the page hears drops by.
+        assert!(LISTENING_JS.contains(&format!("'{FILE_DROPPED_EVENT}'")));
+    }
+
+    #[test]
+    fn an_opened_file_waits_in_the_drop_slot_until_taken_or_replaced() {
+        let dir =
+            std::env::temp_dir().join(format!("lexpad-open-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("Book.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7").unwrap();
+        let _guard = SLOT.lock().unwrap();
+        let file = offer(&pdf).unwrap();
+        assert_eq!(file.name, "Book.pdf");
+        assert_eq!(file.size, 8);
+        assert!(waiting(&file.id));
+        // A newer drop takes the slot: the opened file is not told any more.
+        let newer = offer(&pdf).unwrap();
+        assert!(!waiting(&file.id));
+        assert_eq!(take_drop(&newer.id).unwrap(), b"%PDF-1.7");
+        assert!(!waiting(&newer.id));
+        // A folder is no file for the page.
+        assert!(offer(&dir).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_dropped_file_is_read_once_and_only_by_its_id() {
+        let _guard = SLOT.lock().unwrap();
         let dir =
             std::env::temp_dir().join(format!("lexpad-drop-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();

@@ -267,6 +267,24 @@ pub fn open_media(
     true
 }
 
+/// Files opened with Lexpad (Finder's "Open with", a launch with documents,
+/// Windows' "Open with"): videos and subtitles go to the Player as before;
+/// otherwise a PDF or a picture goes to Lexpad's window, which opens it in
+/// the Reader as if it were dropped there (`main_window::opened`). False:
+/// nothing here for Lexpad.
+pub fn open_files(app: &AppHandle, paths: &[std::path::PathBuf]) -> bool {
+    if open_media(app, paths, player_window::Door::File) {
+        return true;
+    }
+    let Some(file) = main_window::reader_file(paths) else {
+        return false;
+    };
+    // The file brings Lexpad's window; the launch table opens nothing more.
+    MEDIA_OPENED.store(true, std::sync::atomic::Ordering::SeqCst);
+    main_window::opened(app, file);
+    true
+}
+
 /// Files the learner chose in the core's Open panel (`player_window::pick_in_core`):
 /// the film window opens only when a video was chosen, through `door`.
 pub fn open_picked(
@@ -591,7 +609,7 @@ pub fn run() {
             }
             // "Open with Lexpad" on Windows starts a second Lexpad with the
             // file; it hands the file here and quits.
-            if open_media(app, &media::files_in_args(&args), player_window::Door::File) {
+            if open_files(app, &media::files_in_args(&args)) {
                 return;
             }
             // "Lexpad Player" in the Start menu, or a pinned Player's taskbar
@@ -821,8 +839,9 @@ pub fn run() {
             commands::flush_words(&handle);
 
             // Started by "Open with Lexpad" (Windows passes the file here, a
-            // Mac may have handed it over before setup): straight into the
-            // Player, and nothing else (§2, state B).
+            // Mac may have handed it over before setup): a video straight
+            // into the Player, and nothing else (§2, state B); a PDF or a
+            // picture into Lexpad's window, the Reader (`open_files`).
             let mut files = media::files_in_args(&std::env::args().collect::<Vec<_>>());
             files.extend(
                 EARLY_FILES
@@ -831,7 +850,7 @@ pub fn run() {
                     .unwrap_or_default(),
             );
             #[cfg_attr(not(feature = "player-dev"), allow(unused_variables))]
-            let opened = open_media(&handle, &files, player_window::Door::File);
+            let opened = open_files(&handle, &files);
             // "Lexpad Player" in the Start menu or a pinned Player's taskbar
             // button (Windows) starts Lexpad with --player: the launch table
             // opens the Player tab for it once the app is ready (state G).
@@ -1011,7 +1030,8 @@ pub fn run() {
             // A click on the Dock icon (macOS): as a launch, as things stand.
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => open_again(app),
-            // Finder's "Open with Lexpad" (macOS sends the files as URLs).
+            // Finder's "Open with Lexpad" (macOS sends the files as URLs):
+            // videos and subtitles to the Player, a PDF or a picture to the Reader.
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => {
                 let paths: Vec<_> = urls.iter().filter_map(|u| u.to_file_path().ok()).collect();
@@ -1022,7 +1042,7 @@ pub fn run() {
                     }
                     return;
                 }
-                open_media(app, &paths, player_window::Door::File);
+                open_files(app, &paths);
             }
             _ => {}
         });

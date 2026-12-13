@@ -105,6 +105,88 @@ mod tests {
         }
     }
 
+    /// PDFs and pictures open in the Reader (main_window::opened): both Mac
+    /// copies offer exactly the Reader's types, as Viewer at rank Alternate,
+    /// so Lexpad never becomes the default app for them.
+    #[test]
+    fn pdfs_and_pictures_are_offered_never_taken() {
+        let conf: serde_json::Value = serde_json::from_str(MACOS_CONF).unwrap();
+        let assocs = conf["bundle"]["fileAssociations"].as_array().unwrap();
+        let find = |name: &str| {
+            assocs
+                .iter()
+                .find(|a| a["name"] == name)
+                .unwrap_or_else(|| panic!("no {name} type"))
+        };
+        for (name, exts, utis) in [
+            (
+                "PDF",
+                crate::main_window::READER_PDF_EXTS,
+                &["com.adobe.pdf"][..],
+            ),
+            (
+                "Picture",
+                crate::main_window::READER_PICTURE_EXTS,
+                &[
+                    "public.png",
+                    "public.jpeg",
+                    "public.heic",
+                    "public.heif",
+                    "org.webmproject.webp",
+                    "com.compuserve.gif",
+                    "com.microsoft.bmp",
+                ][..],
+            ),
+        ] {
+            let a = find(name);
+            assert_eq!(a["role"], "Viewer", "{name}");
+            assert_eq!(a["rank"], "Alternate", "{name}");
+            let got: Vec<&str> = a["ext"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e.as_str().unwrap())
+                .collect();
+            assert_eq!(got, exts, "{name}");
+            let types: Vec<&str> = a["contentTypes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e.as_str().unwrap())
+                .collect();
+            assert_eq!(types, utis, "{name}");
+            // The same document type in the Mac App Store copy's plist.
+            let flat: String = MAS.split_whitespace().collect();
+            let start = flat
+                .find(&format!(
+                    "<key>CFBundleTypeName</key><string>{name}</string>"
+                ))
+                .unwrap_or_else(|| panic!("Info.mas.plist lacks {name}"));
+            let dict = &flat[start..start + flat[start..].find("</dict>").unwrap()];
+            assert!(dict.contains("<key>CFBundleTypeRole</key><string>Viewer</string>"));
+            assert!(dict.contains("<key>LSHandlerRank</key><string>Alternate</string>"));
+            for t in exts.iter().chain(utis) {
+                assert!(
+                    dict.contains(&format!("<string>{t}</string>")),
+                    "{name}: {t}"
+                );
+            }
+            // Never "every picture": only what the Reader reads.
+            assert!(!dict.contains("public.image"));
+        }
+        // No document type anywhere takes the default.
+        for a in assocs {
+            assert_eq!(a["rank"], "Alternate");
+        }
+        let flat: String = MAS.split_whitespace().collect();
+        let ranks: Vec<&str> = flat
+            .split("<key>LSHandlerRank</key><string>")
+            .skip(1)
+            .filter_map(|r| r.split("</string>").next())
+            .collect();
+        assert_eq!(ranks, ["Alternate"; 4]);
+    }
+
     #[test]
     fn the_mas_build_is_sandboxed_and_asks_for_nothing_more() {
         let conf: serde_json::Value = serde_json::from_str(MAS_CONF).unwrap();
