@@ -1,0 +1,1 @@
+import{o as e}from"./rolldown-runtime-C0FnF6B9.js";import{T as t}from"./react-BRR2jKo3.js";var n=e(t(),1);function r(e,t){let r=t?.byteLength??0;return(0,n.useLayoutEffect)(()=>{let n=e.current;if(n===null||t===void 0||r===0)return;let i=URL.createObjectURL(new Blob([t],{type:`image/jpeg`}));return n.src=i,()=>{URL.revokeObjectURL(i)}},[r]),r>0}export{r as t};

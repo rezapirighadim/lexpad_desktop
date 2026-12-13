@@ -1,0 +1,1 @@
+import{o as e}from"./rolldown-runtime-C0FnF6B9.js";import{T as t}from"./react-BRR2jKo3.js";import{n}from"./db-DVqwnq0C.js";var r=e(t(),1);function i(e,t,i){let[a,o]=(0,r.useState)(t);return(0,r.useEffect)(()=>{let t=!0,r=n(e).subscribe({next:e=>{t&&o(e)},error:e=>{t&&console.error(`live query failed`,e)}});return()=>{t=!1,r.unsubscribe()}},i),a}export{i as t};
