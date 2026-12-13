@@ -970,6 +970,7 @@ pub fn run() {
             player_window::player_home_note_seen,
             player_window::player_open_clip,
             line_tools::player_open_privacy,
+            line_tools::player_speech_access,
             app_menu::player_menu_state,
             app_menu::set_open_at,
             app_menu::open_at,
