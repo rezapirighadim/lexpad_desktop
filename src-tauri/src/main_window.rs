@@ -762,7 +762,7 @@ mod tests {
     /// the asset domain (guides, Today box) and from the API (Podcasts, 27 Nov 2026: the audio
     /// proxy and the artwork it stores), nowhere else.
     #[test]
-    fn the_content_policy_shows_media_from_our_hosts_and_fetches_nothing() {
+    fn the_content_policy_shows_media_from_our_hosts_and_fetches_only_our_own_files() {
         let conf: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let csp = &conf["app"]["security"]["csp"];
@@ -774,9 +774,13 @@ mod tests {
                 .map(str::to_owned)
                 .collect()
         };
+        // 'self' is the app's own bundled files only (tauri://localhost, http://tauri.localhost on
+        // Windows): the Reader's PDF engine reads its character maps and fonts from web/pdfjs/ with
+        // fetch (13 Dec 2026). Still nothing on the network.
         assert_eq!(
             words("connect-src"),
             [
+                "'self'",
                 "ipc:",
                 "http://ipc.localhost",
                 "lexmedia:",
@@ -798,6 +802,8 @@ mod tests {
                 "{key}"
             );
         }
+        // No 'wasm-unsafe-eval', no 'unsafe-eval': the Reader's engine runs its plain decoders
+        // (lexpad_front `useWasm: false`; the build ships no .wasm).
         for key in ["default-src", "script-src", "style-src", "font-src"] {
             assert_eq!(words(key), ["'self'"], "{key}");
         }

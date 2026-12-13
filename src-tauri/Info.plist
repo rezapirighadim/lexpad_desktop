@@ -18,14 +18,16 @@
       </array>
     </dict>
   </array>
-  <!-- The Player's Say it back (webkitSpeechRecognition in the Player's
-       WKWebView): macOS shows these in its own two prompts, the first time
-       the learner says a line back. WebKit refuses the microphone without the
-       first and speech recognition without the second. -->
+  <!-- Shadowing, in the Player and in Podcasts (once "Say it back"; renamed
+       12 Dec 2026): the page records the learner's turn (getUserMedia) and
+       WebKit's recogniser (webkitSpeechRecognition) writes the words live.
+       macOS shows these in its own two prompts the first time. WebKit refuses
+       the microphone without the first and speech recognition without the
+       second. -->
   <key>NSMicrophoneUsageDescription</key>
-  <string>Say it back listens to you say a line, so Lexpad can show which words came through.</string>
+  <string>Shadowing listens as you say a line, so you can hear yourself and see which words came through.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
-  <string>Say it back turns what you say into text to check it against the subtitle line.</string>
+  <string>Shadowing turns what you say into text to check it against the line.</string>
   <!-- A menu-bar app: no Dock icon while idle. The Settings window brings one
        back while it is open (see lib.rs). -->
   <key>LSUIElement</key>

@@ -98,8 +98,10 @@ const PLAYER_ITEMS: &[(&str, &str, &str, Option<&str>)] = &[
     // Lexpad's window; the Player's page answers those keys itself.
     (TYPE_LINE, "Type What You Hear", "typeLine", None),
     (TYPE_EVERY, "Type Every Line", "typeEvery", None),
-    (SAY_LINE, "Say It Back", "sayLine", None),
-    (SAY_EVERY, "Say Every Line Back", "sayEvery", None),
+    // Shadowing (owner, 12 Dec 2026: the name of the mode everywhere; the web app's
+    // context menu says "Shadowing" and its keys "Shadow every line").
+    (SAY_LINE, "Shadowing", "sayLine", None),
+    (SAY_EVERY, "Shadow Every Line", "sayEvery", None),
     ("m.slower", "Slower", "slower", None),
     ("m.faster", "Faster", "faster", None),
     ("m.normal", "Normal Speed", "normalSpeed", None),
@@ -181,7 +183,7 @@ const TYPE_EVERY: &str = "m.typeEvery";
 const SAY_LINE: &str = "m.sayLine";
 const SAY_EVERY: &str = "m.sayEvery";
 
-/// Whether the Player's page offers Say it back where it is now (spec §8:
+/// Whether the Player's page offers Shadowing (once Say it back) where it is now (spec §8:
 /// not where the speech service is missing, for example). Hidden until the
 /// page says otherwise.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -203,7 +205,7 @@ pub struct LineTools {
 }
 
 impl LineTools {
-    /// Say Every Line Back is never shown checked while its row is away.
+    /// Shadow Every Line is never shown checked while its row is away.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn say_every_checked(self) -> bool {
         self.say_every && self.say == SayRows::Shown
@@ -280,7 +282,7 @@ fn is_line_check(id: &str) -> bool {
     id == TYPE_EVERY || id == SAY_EVERY
 }
 
-/// After a click on Type Every Line or Say Every Line Back: the marks as the page last said.
+/// After a click on Type Every Line or Shadow Every Line: the marks as the page last said.
 fn restore_line_marks(app: &AppHandle) {
     #[cfg(target_os = "macos")]
     if let Some(menu) = app.try_state::<LineToolsMenu>() {
@@ -439,7 +441,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         CheckMenuItem::with_id(app, id, title, true, false, accel)
     };
     // The line tools: the Say rows are made now but join Playback only when
-    // the page offers Say it back (LineToolsMenu::apply).
+    // the page offers Shadowing (LineToolsMenu::apply).
     let type_every = player_check(TYPE_EVERY)?;
     let say_line = player_item(SAY_LINE)?;
     let say_every = player_check(SAY_EVERY)?;
@@ -672,8 +674,8 @@ mod tests {
         let want = [
             ("m.typeLine", "Type What You Hear", "typeLine"),
             ("m.typeEvery", "Type Every Line", "typeEvery"),
-            ("m.sayLine", "Say It Back", "sayLine"),
-            ("m.sayEvery", "Say Every Line Back", "sayEvery"),
+            ("m.sayLine", "Shadowing", "sayLine"),
+            ("m.sayEvery", "Shadow Every Line", "sayEvery"),
         ];
         let replay = PLAYER_ITEMS
             .iter()
@@ -728,7 +730,7 @@ mod tests {
         let first = LineTools::default();
         assert_eq!(first.say, SayRows::Hidden);
         assert!(!first.type_every && !first.say_every);
-        // Say Every Line Back is not left checked on a row that is away.
+        // Shadow Every Line is not left checked on a row that is away.
         let away = LineTools {
             type_every: true,
             say_every: true,

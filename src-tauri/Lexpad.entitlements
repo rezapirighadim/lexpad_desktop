@@ -10,8 +10,9 @@
 -->
 <plist version="1.0">
 <dict>
-  <!-- The Player's Say it back: the microphone, for WebKit's speech
-       recognition (macOS still asks the learner first). -->
+  <!-- Shadowing (the Player and Podcasts; once Say it back): the microphone,
+       for the page's recording of a turn and WebKit's speech recognition
+       (macOS still asks the learner first). -->
   <key>com.apple.security.device.audio-input</key>
   <true/>
 </dict>
