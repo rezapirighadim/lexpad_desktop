@@ -36,7 +36,16 @@ else
 fi
 mkdir -p "$work/x" "$out"
 if [[ $ext == zip ]]; then
-  unzip -q "$file" -d "$work/x"
+  # windows-latest's Git Bash has no unzip since mid-December 2026; the runner has Python and 7-Zip.
+  # Standalone /tmp/... arguments are converted to Windows paths by Git Bash; "-o<dir>" is not, hence cygpath.
+  py="$(command -v python || command -v python3 || true)"
+  if command -v unzip >/dev/null; then
+    unzip -q "$file" -d "$work/x"
+  elif [[ -n $py ]]; then
+    "$py" -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$file" "$work/x"
+  else
+    7z x -y -bd -o"$(cygpath -w "$work/x")" "$(cygpath -w "$file")" >/dev/null
+  fi
 else
   tar -xJf "$file" -C "$work/x"
 fi
