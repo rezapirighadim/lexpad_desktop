@@ -148,7 +148,7 @@ codesign -d --entitlements :- "$app" 2>/dev/null | grep -q "com.apple.security.a
   exit 1
 }
 # The sandbox keeps the microphone closed unless the signature carries this
-# entitlement (mas/Lexpad.entitlements): the Player's Say it back needs it.
+# entitlement (mas/Lexpad.entitlements): Shadowing needs it.
 ents_file=$(mktemp -t lexpad-ents)
 codesign -d --entitlements - --xml "$app" >"$ents_file" 2>/dev/null || true
 [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$ents_file" 2>/dev/null)" = true ] || {

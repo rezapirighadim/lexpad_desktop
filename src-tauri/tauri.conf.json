@@ -49,7 +49,7 @@
         "img-src": "'self' data: blob: lexmedia: http://lexmedia.localhost https://assets.lexpad.app https://api.lexpad.app",
         "media-src": "'self' data: blob: lexmedia: http://lexmedia.localhost https://assets.lexpad.app https://api.lexpad.app",
         "font-src": "'self'",
-        "connect-src": "ipc: http://ipc.localhost lexmedia: http://lexmedia.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost lexmedia: http://lexmedia.localhost",
         "object-src": "'none'",
         "base-uri": "'none'",
         "form-action": "'none'",

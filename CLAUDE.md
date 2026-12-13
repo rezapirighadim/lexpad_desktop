@@ -482,12 +482,12 @@ The Player's page is the web app's `/player` route (lexpad_front `features/playe
   film ⌘2 reaches the page, whose own key asks `open_window('player')`: the Player tab. ⌘O with no
   film shows the core's Open panel. "Home ⇧⌘H" is gone with Player home.
   Each item sends its command to the Player (`player:menu`); the page owns the keys. Playback's
-  line tools (Type What You Hear, Type Every Line, Say It Back, Say Every Line Back) have no
+  line tools (Type What You Hear, Type Every Line, Shadowing, Shadow Every Line) have no
   accelerator at all: ⌥T / ⌥S would take "†" / "ß" from every text field. The page keeps the two
   check marks and the Say rows true with `player_menu_state`
   (`{typeEvery, sayEvery, say: "shown"|"hidden"}`); before it calls, and after the Player
   closes, the checks are off and the Say rows are not in the menu. On Windows the command does nothing.
-- **Say it back's microphone** (`line_tools::page_permission`): the Player window answers its
+- **Shadowing's microphone** (once Say it back; `line_tools::page_permission`): the Player window answers its
   webview's microphone request with Allow (WKUIDelegate on macOS, WebView2 `PermissionRequested`
   on Windows), so only the system's own prompts and settings decide; every other kind is left to
   the webview's default. Both Mac builds carry the usage strings and the audio-input entitlement.
@@ -647,8 +647,14 @@ copy (docs/mac-app-store-plan.md). One codebase: `--features mas` plus
 - **The core is the only part that touches tokens or the API.** The windows call commands and
   render answers; a command never returns a token. A new capability is a new command in
   `commands.rs`, listed in `build.rs` and granted in the window's capability file; nothing else
-  is callable. No `fetch` from a window to the network: the CSP's `connect-src` is IPC and the
-  local `lexmedia` scheme (the video player's media, served by the core) only.
+  is callable. No `fetch` from a window to the network: the CSP's `connect-src` is IPC, the
+  local `lexmedia` scheme (the video player's media, served by the core) and `'self'` only.
+  `'self'` is the app's own bundled files (`tauri://localhost`, `http://tauri.localhost` on
+  Windows), never the network: the Reader's PDF engine (pdf.js, lexpad_front
+  `features/reader/engine/pdf.ts`) reads `web/pdfjs/` (character maps for PDFs whose fonts are
+  not inside them, Japanese and Chinese above all; the standard fonts) with `fetch` (13 Dec 2026,
+  DK3; without it a CJK PDF drew no text). `script-src` stays `'self'` alone: the engine runs its
+  plain JavaScript decoders (`useWasm: false`, no `.wasm` in the build), so no `'wasm-unsafe-eval'`.
 - **Pictures and films on the asset domain may be shown, never fetched** (4 Nov 2026, Settings →
   Guides and Today box videos, uiux/2026-11-04-settings-guides §D8). `img-src` and `media-src` allow
   `https://assets.lexpad.app` (posters, list pictures, guide films; plain `<img>`/`<video>` loads,
@@ -659,9 +665,9 @@ copy (docs/mac-app-store-plan.md). One codebase: `--features mas` plus
   (`/assets/<sha256>`). A publisher's address is never allowed; the web app plays only the proxy here
   (lexpad_front `features/podcasts/engine/hostSource.ts`), and the live transcript's own reads of the
   audio go through `api_fetch` (above). Lexpad's window answers the microphone like the Player's
-  (`line_tools::page_permission`) for Say it back in Now Playing. A local stack build plays podcasts
+  (`line_tools::page_permission`) for Shadowing in Now Playing. A local stack build plays podcasts
   only after its API origin is added to those two lists. `main_window::tests::
-the_content_policy_shows_media_from_our_hosts_and_fetches_nothing` holds the policy. One
+the_content_policy_shows_media_from_our_hosts_and_fetches_only_our_own_files` holds the policy. One
   `tauri.conf.json` CSP serves all four builds (dmg, Windows exe, MS Store msix, Mac App Store: the
   MAS config does not override `security`). The server's `guides` flag gets `minVersion.desktop`
   only once this build is live in all four stores.

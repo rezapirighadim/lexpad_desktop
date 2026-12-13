@@ -143,7 +143,7 @@ mod tests {
         );
     }
 
-    /// Say it back (spec `uiux/2026-11-09-player-line-tools/spec.md` §9, §F1):
+    /// Shadowing, once Say it back (spec `uiux/2026-11-09-player-line-tools/spec.md` §9, §F1):
     /// WebKit fails with `not-allowed` without the microphone string and with
     /// `service-not-allowed` without the speech one. Apple shows both in its
     /// prompts, so they say only what happens (owner, 9 Nov 2026: no promise
@@ -153,11 +153,11 @@ mod tests {
         let want = [
             (
                 "NSMicrophoneUsageDescription",
-                "Say it back listens to you say a line, so Lexpad can show which words came through.",
+                "Shadowing listens as you say a line, so you can hear yourself and see which words came through.",
             ),
             (
                 "NSSpeechRecognitionUsageDescription",
-                "Say it back turns what you say into text to check it against the subtitle line.",
+                "Shadowing turns what you say into text to check it against the line.",
             ),
         ];
         for (name, plist) in [("Info.plist", DMG), ("Info.mas.plist", MAS)] {

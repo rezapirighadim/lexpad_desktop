@@ -172,7 +172,7 @@ echo "$sig" | grep -q "^Authority=$APPLE_SIGNING_IDENTITY\$" || { echo "release-
 echo "$sig" | grep -q "flags=0x10000(runtime)" || { echo "release-mac: no hardened runtime" >&2; exit 1; }
 # The hardened runtime keeps the microphone closed unless the signature
 # carries this entitlement (src-tauri/Lexpad.entitlements): without it the
-# Player's Say it back fails before macOS even asks the learner.
+# Player's Shadowing fails before macOS even asks the learner.
 ents=$(mktemp -t lexpad-ents)
 codesign -d --entitlements - --xml "$app" >"$ents" 2>/dev/null || true
 [ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.device.audio-input' "$ents" 2>/dev/null)" = true ] || {
