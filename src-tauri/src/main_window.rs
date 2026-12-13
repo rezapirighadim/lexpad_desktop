@@ -37,9 +37,16 @@ pub const DESKTOP_SETTINGS: &str = "/settings/desktop";
 /// `uiux/2026-12-05-desktop-one-window/round-2/spec.md` §1). The route's name
 /// is the web app's own.
 pub const WATCH: &str = "/watch";
-/// The window's size the first time, in points: the web app's two-column
-/// layouts have room, and it fits a 1280 x 800 screen.
-const FIRST_SIZE: (f64, f64) = (1040.0, 760.0);
+/// The window's size the first time, in points: Home's stage is at least
+/// 800 wide with the sidebar open, so it takes its two-column layout (owner,
+/// 13 Dec 2026). On a work area too small for it, about 90 % of the work area.
+const FIRST_SIZE: (f64, f64) = (1280.0, 800.0);
+/// The first size up to 0.4.1. A remembered window of exactly this size was
+/// never resized, so it opens at today's `FIRST_SIZE` instead; any other
+/// size is the learner's own and stays.
+const OLD_FIRST_SIZE: (f64, f64) = (1040.0, 760.0);
+/// The share of a too-small work area the first window takes.
+const SMALL_SCREEN_SHARE: f64 = 0.9;
 /// The smallest it may be made: the web app's phone layout.
 const MIN_SIZE: (f64, f64) = (360.0, 520.0);
 /// How far a new window keeps from the edges of the work area, in points.
@@ -294,19 +301,39 @@ pub fn initial_place(
     if let Some(p) = saved {
         let rect = Area::new(p.x, p.y, p.w, p.h);
         let screen = placement::screen_at(screens, rect.centre())?;
+        if never_resized(rect, screen.unit(logical)) {
+            return Some(first_place(screen, logical));
+        }
         return Some(placement::clamp(rect, screen.work, 0.0));
     }
     let screen = pointer
         .and_then(|p| placement::screen_at(screens, p))
         .or_else(|| screens.first().copied())?;
+    Some(first_place(screen, logical))
+}
+
+/// Whether a remembered window still has the old first size (within a unit,
+/// for rounding), i.e. the learner never resized it.
+fn never_resized(rect: Area, u: f64) -> bool {
+    (rect.w - OLD_FIRST_SIZE.0 * u).abs() <= 1.0 && (rect.h - OLD_FIRST_SIZE.1 * u).abs() <= 1.0
+}
+
+/// The first window on `screen`: `FIRST_SIZE` centred in the work area, or
+/// about 90 % of the work area on a side where that does not fit.
+fn first_place(screen: placement::Screen, logical: bool) -> Area {
     let u = screen.unit(logical);
     let inner = screen.work.inset(MARGIN * u);
-    let (w, h) = (
-        (FIRST_SIZE.0 * u).min(inner.w),
-        (FIRST_SIZE.1 * u).min(inner.h),
-    );
-    let (cx, cy) = inner.centre();
-    Some(Area::new(cx - w / 2.0, cy - h / 2.0, w, h))
+    let side = |want: f64, room: f64, whole: f64| {
+        if want <= room {
+            want
+        } else {
+            whole * SMALL_SCREEN_SHARE
+        }
+    };
+    let w = side(FIRST_SIZE.0 * u, inner.w, screen.work.w);
+    let h = side(FIRST_SIZE.1 * u, inner.h, screen.work.h);
+    let (cx, cy) = screen.work.centre();
+    Area::new(cx - w / 2.0, cy - h / 2.0, w, h)
 }
 
 fn restore(app: &AppHandle, win: &WebviewWindow, saved: Option<WindowPlace>) {
@@ -955,10 +982,63 @@ mod tests {
         };
         let r = initial_place(&[mac(), small], Some((2000.0, 300.0)), None, true).unwrap();
         assert!(small.work.holds(&r));
-        assert_eq!(r.w, 1040.0);
-        assert_eq!(r.h, 695.0 - 48.0);
+        // 1280 x 800 does not fit 1280 x 695 with its margins: about 90 % of it, centred.
+        assert_eq!(r.w, 1280.0 * 0.9);
+        assert_eq!(r.h, 695.0 * 0.9);
+        assert_eq!(r.centre(), small.work.centre());
         let r = initial_place(&[mac(), small], Some((100.0, 100.0)), None, true).unwrap();
         assert!(mac().work.holds(&r));
+        assert_eq!((r.w, r.h), (1280.0, 800.0));
+        assert_eq!(r.centre(), mac().work.centre());
+    }
+
+    #[test]
+    fn a_window_never_resized_from_the_old_first_size_opens_at_the_new_one() {
+        let old = WindowPlace {
+            x: 236.0,
+            y: 94.0,
+            w: 1040.0,
+            h: 760.0,
+            maximized: false,
+        };
+        let r = initial_place(&[mac()], None, Some(old), true).unwrap();
+        assert_eq!((r.w, r.h), (1280.0, 800.0));
+        assert!(mac().work.holds(&r));
+        // Windows keeps places in pixels: at 150 % the old size was 1560 x 1140.
+        let wide = Screen {
+            area: Area::new(0.0, 0.0, 3840.0, 2160.0),
+            work: Area::new(0.0, 0.0, 3840.0, 2088.0),
+            scale: 1.5,
+        };
+        let px = WindowPlace {
+            x: 100.0,
+            y: 100.0,
+            w: 1560.0,
+            h: 1140.0,
+            maximized: false,
+        };
+        let r = initial_place(&[wide], None, Some(px), false).unwrap();
+        assert_eq!((r.w, r.h), (1920.0, 1200.0));
+    }
+
+    #[test]
+    fn a_size_the_learner_chose_stays() {
+        for (w, h) in [
+            (1040.0, 700.0),
+            (1100.0, 760.0),
+            (900.0, 600.0),
+            (1280.0, 800.0),
+        ] {
+            let mine = WindowPlace {
+                x: 100.0,
+                y: 100.0,
+                w,
+                h,
+                maximized: false,
+            };
+            let r = initial_place(&[mac()], None, Some(mine), true).unwrap();
+            assert_eq!((r.x, r.y, r.w, r.h), (100.0, 100.0, w, h));
+        }
     }
 
     #[test]
@@ -1006,7 +1086,7 @@ mod tests {
             scale: 1.5,
         };
         let r = initial_place(&[s], Some((-100.0, 100.0)), None, false).unwrap();
-        assert_eq!((r.w, r.h), (1560.0, 1140.0));
+        assert_eq!((r.w, r.h), (1920.0, 1200.0));
         assert!(s.work.holds(&r));
     }
 
