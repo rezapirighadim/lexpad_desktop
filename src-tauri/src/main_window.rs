@@ -155,6 +155,11 @@ pub(crate) fn config_script(device_id: &str) -> String {
     if let Some(d) = distribution() {
         config["distribution"] = json!(d);
     }
+    // The Reader's photos: this copy reads the words on a picture itself
+    // (text_read.rs). Windows has no reader, so its page shows no photos.
+    if crate::text_read::AVAILABLE {
+        config["textReader"] = json!("system");
+    }
     format!("window.__LEXPAD_CONFIG = Object.freeze({config});")
 }
 
@@ -668,6 +673,16 @@ mod tests {
             None => assert!(!script.contains("distribution")),
         }
         assert_eq!(distribution() == Some("mas"), config::MAS);
+    }
+
+    #[test]
+    fn the_page_hears_of_a_text_reader_only_on_the_mac() {
+        // Both Mac copies read photos with Vision; Windows has no reader, so the page hides photos.
+        let script = config_script("d");
+        assert_eq!(
+            script.contains(r#""textReader":"system""#),
+            cfg!(target_os = "macos")
+        );
     }
 
     #[test]

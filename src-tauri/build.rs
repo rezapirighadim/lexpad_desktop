@@ -133,6 +133,10 @@ fn main() {
             "player_menu_state",
             // Keep the display on while a podcast or a film plays (screen_awake.rs).
             "screen_awake",
+            // Words from a photo in the Reader: Apple's text reader on the Mac (text_read.rs).
+            "text_languages",
+            "text_read",
+            "text_find_page",
         ]),
     ))
     .expect("failed to run tauri-build");

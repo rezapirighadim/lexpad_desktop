@@ -81,10 +81,16 @@ tauri-plugin-deep-link = "2"
 core-foundation = "0.10"
 core-graphics = "0.24"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSData", "NSObject", "NSBundle", "NSError", "NSDictionary", "NSURL", "NSEnumerator"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSData", "NSObject", "NSBundle", "NSError", "NSDictionary", "NSURL", "NSEnumerator", "NSRange", "block2"] }
 block2 = "0.6"
 objc2-user-notifications = { version = "0.3", features = ["block2", "UNUserNotificationCenter", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationSound", "UNNotificationTrigger", "bitflags"] }
 objc2-app-kit = { version = "0.3", features = ["NSWindow", "NSApplication", "NSPasteboard", "NSPasteboardItem", "NSRunningApplication", "NSWorkspace", "NSResponder", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView"] }
+# Words from a photo in the Reader (text_read.rs): Apple's own text reader
+# (Vision) and the picture's EXIF turn (ImageIO), in both Mac builds.
+objc2-vision = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "VNRequest", "VNRecognizeTextRequest", "VNDetectRectanglesRequest", "VNObservation", "VNRequestHandler", "VNTypes"] }
+objc2-image-io = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "CGImageSource"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFDictionary", "CFNumber", "CFString", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
