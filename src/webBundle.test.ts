@@ -37,4 +37,16 @@ describe('web/', () => {
       .filter((path) => readFileSync(path, 'utf8').includes('sourceMappingURL='));
     expect(pointing).toEqual([]);
   });
+
+  // The web app draws a podcast picture only from its own hosts, the asset domain among them
+  // (scripts/build-web.sh, DPOD 13 Dec 2026): a web/ built without it drew every show's Studio cover.
+  it('knows the asset domain', () => {
+    const script = readFileSync(fileURLToPath(new URL('../scripts/build-web.sh', import.meta.url)), 'utf8');
+    const origin = /^assets_origin=(\S+)$/mu.exec(script)?.[1];
+    expect(origin).toBe('https://assets.lexpad.app');
+    const naming = all
+      .filter((path) => path.endsWith('.js'))
+      .filter((path) => readFileSync(path, 'utf8').includes(origin ?? ''));
+    expect(naming.length).toBeGreaterThan(0);
+  });
 });

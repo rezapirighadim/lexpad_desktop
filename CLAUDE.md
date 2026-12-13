@@ -701,7 +701,12 @@ copy (docs/mac-app-store-plan.md). One codebase: `--features mas` plus
   **Podcasts (27 Nov 2026, owner: every feature in the desktop app)** add the API's origin
   `https://api.lexpad.app` to `img-src` and `media-src` only: the episode plays from the server's
   audio proxy (a token in the address, no credentials) and show artwork may be stored on the API
-  (`/assets/<sha256>`). A publisher's address is never allowed; the web app plays only the proxy here
+  (`/assets/<sha256>`). The web app draws a show's picture only from its own hosts (lexpad_front
+  `features/podcasts/data/artwork.ts`), so `scripts/build-web.sh` builds it with the asset domain
+  (`assets_origin`, `VITE_OFFER_ASSETS_ORIGIN`, as the phone shells' web.env) and refuses a `web/` without it:
+  up to 0.4.0 it was left out and every show drew its Studio cover (DPOD, 13 Dec 2026;
+  `main_window::tests::a_podcast_picture_from_our_asset_store_may_be_shown`, `src/webBundle.test.ts`).
+  A publisher's address is never allowed; the web app plays only the proxy here
   (lexpad_front `features/podcasts/engine/hostSource.ts`), and the live transcript's own reads of the
   audio go through `api_fetch` (above). Lexpad's window answers the microphone like the Player's
   (`line_tools::page_permission`) for Shadowing in Now Playing. A local stack build plays podcasts

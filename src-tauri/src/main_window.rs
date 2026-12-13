@@ -1065,4 +1065,46 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.mas.conf.json")).unwrap();
         assert!(mas["app"]["security"].is_null());
     }
+
+    /// A podcast show's picture, at the address the server sends (`https://assets.lexpad.app/<sha256>.webp`,
+    /// lexpad_back `ASSETS_PUBLIC_URL`, or `/assets/<sha256>` on the API), may be shown, and the asset domain
+    /// the web app is built with (scripts/build-web.sh `assets_origin`) is the one the policy allows: the web
+    /// app draws a picture only from its own hosts, so a build without it drew every show's Studio cover
+    /// (Lexpad for Mac 0.4.0, DPOD 13 Dec 2026). A publisher's own address is never allowed.
+    #[test]
+    fn a_podcast_picture_from_our_asset_store_may_be_shown() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let img: Vec<&str> = conf["app"]["security"]["csp"]["img-src"]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .collect();
+        let allowed = |url: &str| {
+            let parsed = url::Url::parse(url).unwrap();
+            let origin = parsed.origin().ascii_serialization();
+            img.iter().any(|source| *source == origin)
+        };
+        let sha = "ab".repeat(32);
+        assert!(allowed(&format!("https://assets.lexpad.app/{sha}.webp")));
+        assert!(allowed(&format!("https://api.lexpad.app/assets/{sha}")));
+        assert!(!allowed("https://megaphone.imgix.net/podcasts/cover.jpg"));
+        assert!(!allowed(
+            "https://is1-ssl.mzstatic.com/image/thumb/Podcasts/cover.jpg"
+        ));
+
+        let script = include_str!("../../scripts/build-web.sh");
+        let built = script
+            .lines()
+            .find_map(|line| line.strip_prefix("assets_origin="))
+            .expect("build-web.sh names the asset domain");
+        assert!(
+            script.contains("VITE_OFFER_ASSETS_ORIGIN=\"$assets_origin\""),
+            "build-web.sh builds the web app with it"
+        );
+        assert!(
+            allowed(&format!("{built}/{sha}.webp")),
+            "{built} is in img-src"
+        );
+    }
 }
