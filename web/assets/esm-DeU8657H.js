@@ -1,0 +1,2 @@
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./web-BvZmLx-S.js","./dist-CE2tSWHT.js","./rolldown-runtime-C0FnF6B9.js"])))=>i.map(i=>d[i]);
+import{S as e}from"./react-BRR2jKo3.js";import{u as t}from"./dist-CE2tSWHT.js";var n=t(`Network`,{web:()=>e(()=>import(`./web-BvZmLx-S.js`).then(e=>new e.NetworkWeb),__vite__mapDeps([0,1,2]),import.meta.url)});export{n as Network};

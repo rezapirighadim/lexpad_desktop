@@ -1,0 +1,1 @@
+var e=`first`;function t(e,t){if(t===void 0)return[...e];let n=e.findIndex(e=>e.word.id===t);if(n<=0)return[...e];let r=e[n];return r===void 0?[...e]:[r,...e.slice(0,n),...e.slice(n+1)]}export{t as n,e as t};
