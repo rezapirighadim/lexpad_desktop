@@ -62,6 +62,7 @@
     "allow-player-home-note-seen",
     "allow-media-relink",
     "allow-player-open-privacy",
+    "allow-player-speech-access",
     "allow-text-languages",
     "allow-text-read",
     "allow-text-find-page"

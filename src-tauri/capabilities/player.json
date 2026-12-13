@@ -69,6 +69,7 @@
     "allow-player-context-menu",
     "allow-player-copy-text",
     "allow-player-open-privacy",
+    "allow-player-speech-access",
     "allow-player-menu-state"
   ]
 }
