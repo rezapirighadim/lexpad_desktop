@@ -1,1 +1,0 @@
-import{v as e}from"./mutations-CmpFZdY7.js";import{c as t}from"./store-DuoLcCMO.js";function n(n){e(n).then(()=>t())}export{n as t};
