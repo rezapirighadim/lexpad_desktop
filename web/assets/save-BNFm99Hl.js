@@ -1,1 +1,0 @@
-import{v as e}from"./mutations-Dr3Wirbp.js";import{c as t}from"./store-BXl_LxAs.js";function n(n){e(n).then(()=>t())}export{n as t};
