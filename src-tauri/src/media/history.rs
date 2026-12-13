@@ -110,6 +110,18 @@ impl Library<'_> {
         list
     }
 
+    /// One history entry and its file now (`None`: gone), reached as the listing reaches it: a
+    /// film found elsewhere is remembered where it went. `None` for a key outside the history.
+    pub fn find(&self, key: &str) -> Option<(Entry, Option<FileRef>)> {
+        let e = self.resume.get(key)?;
+        let (file, moved) = self.reach(key, &e)?;
+        let e = match moved {
+            Some(m) => self.resume.moved_quietly_all(vec![m]).pop().unwrap_or(e),
+            None => e,
+        };
+        Some((e, file))
+    }
+
     /// The entry's file now: its plain path first (one stat); the bookmark only when that fails,
     /// with where the film went when it moved. None for an entry outside the history (no path); a
     /// `None` file when it is gone.

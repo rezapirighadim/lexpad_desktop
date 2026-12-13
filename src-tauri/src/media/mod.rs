@@ -545,44 +545,21 @@ fn hand_over<R: Runtime>(app: &AppHandle<R>, state: &MediaState, dropped: Droppe
     }
 }
 
-/// Where a remembered film is now: its path from the history, found again
-/// through its bookmark in the Mac App Store build (a moved film is
-/// remembered where it went, as Continue watching does).
-fn recent_path(state: &MediaState, key: &str, entry: &resume::Entry) -> Option<PathBuf> {
-    let mut path = entry.path.clone()?;
-    if let Some(kept) = entry.bookmark.as_deref() {
-        if let Some(found) = state.bookmarks.learn(kept) {
-            if found.path != path || found.refreshed.is_some() {
-                state
-                    .resume
-                    .moved_quietly(key, &found.path, found.refreshed.clone());
-            }
-            path = found.path;
-        }
-    }
-    Some(path)
-}
-
-/// Continue watching as the "minutes left" note sees it (`notify::film`):
-/// the same films, each said to be on disk only when it is there now.
+/// Continue watching as the "minutes left" note sees it (`notify::film`): the same films the
+/// panel lists (`history.rs`), each said to be on disk only when it is there now.
 pub fn film_candidates(state: &MediaState) -> Vec<crate::notify::film::Candidate> {
     state
-        .resume
-        .recent(commands::RECENT_MAX)
+        .recent(history::RECENT_DEFAULT)
         .into_iter()
-        .filter_map(|(key, e)| {
-            let path = recent_path(state, &key, &e)?;
-            let on_disk = state.bookmarks.with_access(&path, || path.is_file());
-            Some(crate::notify::film::Candidate {
-                file_name: e.name.clone().unwrap_or_default(),
-                position: e.position,
-                duration: e.duration,
-                watched: e.watched,
-                updated: e.updated,
-                words: e.words,
-                on_disk,
-                key,
-            })
+        .map(|dto| crate::notify::film::Candidate {
+            words: state.resume.get(&dto.key).map_or(0, |e| e.words),
+            file_name: dto.name,
+            position: dto.position,
+            duration: dto.duration,
+            watched: dto.watched,
+            updated: dto.updated,
+            on_disk: !dto.missing,
+            key: dto.key,
         })
         .collect()
 }
@@ -612,7 +589,14 @@ pub fn open_recent(app: &AppHandle, key: &str) -> Result<(), Option<MissingFilm>
             position: entry.position,
         })
     };
-    let path = recent_path(&state, key, &entry).ok_or_else(missing)?;
+    let found = {
+        let _one = state.listing.lock();
+        state.library().find(key)
+    };
+    let path = found
+        .and_then(|(_, file)| file)
+        .and_then(|f| state.files.path(&f.id))
+        .ok_or_else(missing)?;
     let opened = state.bookmarks.with_access(&path, || {
         path.is_file()
             && crate::open_media(
