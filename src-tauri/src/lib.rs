@@ -62,6 +62,7 @@ mod signin_mas;
 mod smoke;
 mod state;
 mod store;
+mod text_read;
 mod tray;
 mod video_hint;
 mod window_visible;
@@ -974,6 +975,9 @@ pub fn run() {
             app_menu::open_at,
             app_menu::open_window,
             screen_awake::screen_awake,
+            text_read::text_languages,
+            text_read::text_read,
+            text_read::text_find_page,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lexpad")
