@@ -1,0 +1,1 @@
+var e=``+new URL(`logo-safari-v1-mjvglMlZ.png`,import.meta.url).href;export{e as t};

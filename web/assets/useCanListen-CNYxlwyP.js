@@ -1,1 +1,0 @@
-import{o as e}from"./rolldown-runtime-C0FnF6B9.js";import{T as t}from"./react-BRR2jKo3.js";import{t as n}from"./platform-C8E3sgsd.js";var r=e(t(),1);function i(e){let[t,i]=(0,r.useState)(void 0);return(0,r.useEffect)(()=>{if(!e)return;let t=!0;return n.speech.available().then(e=>{t&&i(e)}).catch(()=>{t&&i(!1)}),()=>{t=!1}},[e]),t}export{i as t};

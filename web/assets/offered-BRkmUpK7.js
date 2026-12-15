@@ -1,1 +1,0 @@
-import{n as e}from"./empty2-COwVxOGf.js";function t(){return!e()}export{t};

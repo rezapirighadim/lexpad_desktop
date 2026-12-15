@@ -87,9 +87,16 @@ function safePath(link) {
 }
 
 /* The path a tap opens: `tap` when the server sent one, else the older `link`. */
+/* A personal offer's push opens the offer page when the server named no path (PERSONAL_OFFER_PUSH_PATH). */
+const PERSONAL_OFFER_KIND = 'personal_offer';
+const PERSONAL_OFFER_PATH = '/settings/plan?offer=1&from=push';
+
 function tapPath(data) {
   if (typeof data !== 'object' || data === null) return '/';
-  return safePath(typeof data.tap === 'string' && data.tap !== '' ? data.tap : data.link);
+  const named = typeof data.tap === 'string' && data.tap !== '' ? data.tap : data.link;
+  if (data.kind === PERSONAL_OFFER_KIND && (typeof named !== 'string' || named === ''))
+    return PERSONAL_OFFER_PATH;
+  return safePath(named);
 }
 
 /* The push's kind as the server named it, or '' (the app checks it again, pushKind in pushLink.ts). */
