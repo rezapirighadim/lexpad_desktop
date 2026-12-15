@@ -1,1 +1,0 @@
-var e=`/reader/camera`;function t(e){return`/reader/photo/${e}`}var n;function r(e){n=e}function i(){return n!==void 0}function a(){let e=n;return n=void 0,e}function o(e){for(let t of Array.from(e??[]))if(t.type.startsWith(`image/`)||/\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(t.name))return t}export{o as a,t as i,r as n,a as o,i as r,e as t};
