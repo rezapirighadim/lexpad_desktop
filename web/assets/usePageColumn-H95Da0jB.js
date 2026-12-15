@@ -1,1 +1,0 @@
-import{o as e}from"./rolldown-runtime-C0FnF6B9.js";import{T as t}from"./react-BRR2jKo3.js";var n=e(t(),1),r=`data-page-col`;function i(e){(0,n.useEffect)(()=>{if(e===void 0)return;let t=document.documentElement,n=t.getAttribute(r);return t.setAttribute(r,e),()=>{n===null?t.removeAttribute(r):t.setAttribute(r,n)}},[e])}export{i as t};

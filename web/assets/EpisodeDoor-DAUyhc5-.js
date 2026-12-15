@@ -1,0 +1,1 @@
+import{S as e,b as t,s as n,t as r}from"./react-D_b3FUh_.js";import{Rt as i}from"./index-ByMveDyk.js";var a=r();function o(){let{episodeId:r=``}=t(),[o]=e(),s=o.get(`resume`)===`1`;return r===``?(0,a.jsx)(n,{to:`/podcasts`,replace:!0}):(0,a.jsx)(i,{to:`/listen/${encodeURIComponent(r)}`,replace:!0,state:{from:`continue`,pressedElsewhere:s}})}export{o as EpisodeDoor};
