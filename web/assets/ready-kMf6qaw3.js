@@ -1,1 +1,0 @@
-import{i as e}from"./desktop-Jxfdqa3-.js";function t(){return e()}export{t};

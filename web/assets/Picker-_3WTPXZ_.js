@@ -1,0 +1,1 @@
+import{t as e}from"./react-D_b3FUh_.js";import{t}from"./FirstWordsRoutes-CoVaieOE.js";var n=e();function r({book:e,text:r,onBack:i,onMade:a}){return(0,n.jsx)(t,{ground:`night`,book:e,startText:r,onBackOut:i,onMade:a})}export{r as Picker};

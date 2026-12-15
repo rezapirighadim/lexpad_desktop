@@ -1,0 +1,1 @@
+import{Kn as e,Qn as t}from"./session-rpfKGX-B.js";function n(){return t().lexTab21}function r(){let n=t().lexTab21,r=e();return n&&!r}export{n,r as t};
