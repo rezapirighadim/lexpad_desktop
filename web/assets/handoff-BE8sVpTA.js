@@ -1,0 +1,1 @@
+import{i as e}from"./i18n-fA9Fit-V.js";var t;function n(e){t=e}function r(){let e=t;return t=void 0,e}function i(t,n,r){return{message:n===0?e(`collections.deletedToastNone`,{name:t}):n===1?e(`collections.deletedToastOne`,{name:t}):e(`collections.deletedToast`,{name:t,count:n.toLocaleString()}),undo:r}}export{n,r,i as t};
