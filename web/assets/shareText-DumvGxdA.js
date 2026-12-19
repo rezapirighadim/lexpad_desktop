@@ -1,1 +1,0 @@
-import{i as e}from"./i18n-PJRYtcEZ.js";function t(t){let n=e(`invite.shareText`);return t===void 0||t===``?n:`${n}\n${e(`invite.shareCode`,{code:t.toUpperCase()})}`}export{t};
