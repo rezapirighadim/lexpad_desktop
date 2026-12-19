@@ -1,1 +1,0 @@
-import{i as e}from"./i18n-BVPnQdg-.js";import{f as t}from"./format-Cyqbfzw1.js";function n(e,t){return e.getFullYear()===t.getFullYear()&&e.getMonth()===t.getMonth()&&e.getDate()===t.getDate()}function r(r,i=new Date){let a=new Date(r);return!Number.isNaN(a.getTime())&&n(a,i)?e(`readerPhoto.today`):t(r)}export{r as t};

@@ -1,1 +1,0 @@
-import{i as e}from"./format-Cyqbfzw1.js";function t(t){return t===1?1:t.toLocaleString(e())}export{t};

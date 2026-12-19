@@ -1,0 +1,1 @@
+import{i as e}from"./format-CASVDKVM.js";function t(t){return t===1?1:t.toLocaleString(e())}export{t};
