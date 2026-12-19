@@ -1,1 +1,0 @@
-import{t as e}from"./react-D_b3FUh_.js";var t=e();function n({text:e}){let n=e.split(/(<b>.*?<\/b>)/);return(0,t.jsx)(t.Fragment,{children:n.map((e,n)=>e.startsWith(`<b>`)&&e.endsWith(`</b>`)?(0,t.jsx)(`b`,{children:e.slice(3,-4)},n):(0,t.jsx)(`span`,{children:e},n))})}export{n as t};
