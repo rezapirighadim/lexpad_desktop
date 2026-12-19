@@ -1,1 +1,0 @@
-import{qn as e}from"./index-BCGpoCDt.js";var t=`/reader/camera`;function n(e){return`/reader/photo/${e}`}var r;function i(e){r=e}function a(){return r!==void 0}function o(){let e=r;return r=void 0,e}function s(t){for(let n of Array.from(t??[]))if(n.type.startsWith(`image/`)||e(n.name))return n}export{s as a,n as i,i as n,o,a as r,t};

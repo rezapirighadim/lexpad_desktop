@@ -1,0 +1,1 @@
+var e={result:`KIN3IT`,icon:`pgvn0V`,good:`_1d7CdS`,miss:`Bzfbzi`,soft:`EWjWKd`,text:`psvA9T`,quote:`r4VGEk`,mark:`zmez80`,offer:`qAtNCD`,offerTitle:`hWk-iY`,offerBody:`_4gnnE-`,offerActions:`vUlZK1`,offerYes:`pO02KQ`,offerNo:`GtzXZk`};export{e as t};
