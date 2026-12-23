@@ -10,9 +10,12 @@
 //!   own, which keeps the state until it is told to let go (the state belongs to the thread that set
 //!   it, so a command's pool thread cannot hold it).
 //!
-//! Asking twice holds once; letting go twice is nothing. Quitting lets go (`release_on_exit`), and the
+//! Each window has its own say: the display stays on while any of them needs it, so a paused podcast
+//! in Lexpad's window never lets go for a film in the Player, and a window that is gone lets go of
+//! its own (`closed`). Asking twice holds once; letting go twice is nothing. Quitting lets go (`release_on_exit`), and the
 //! system drops both on exit anyway.
 
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 /// The system's hold on the display: taking it gives a token, giving the token back releases it.
@@ -26,6 +29,8 @@ pub trait Display: Send {
 pub struct Holder<D: Display> {
     display: D,
     held: Option<D::Token>,
+    /// The windows that need the display on now, by label.
+    wanted: BTreeSet<String>,
 }
 
 impl<D: Display> Holder<D> {
@@ -33,12 +38,29 @@ impl<D: Display> Holder<D> {
         Self {
             display,
             held: None,
+            wanted: BTreeSet::new(),
         }
     }
 
-    /// `on`: hold the display awake (once); off: let go. Returns whether it is held now.
-    pub fn set(&mut self, on: bool) -> bool {
-        match (on, self.held.is_some()) {
+    /// `on`: `window` needs the display awake; off: it no longer does. Returns whether it is held now.
+    pub fn set(&mut self, window: &str, on: bool) -> bool {
+        if on {
+            self.wanted.insert(window.to_owned());
+        } else {
+            self.wanted.remove(window);
+        }
+        self.apply()
+    }
+
+    /// Lets go for every window.
+    pub fn clear(&mut self) {
+        self.wanted.clear();
+        self.apply();
+    }
+
+    /// Takes the hold once while any window needs it, and gives it back after the last.
+    fn apply(&mut self) -> bool {
+        match (!self.wanted.is_empty(), self.held.is_some()) {
             (true, false) => self.held = self.display.take(),
             (false, true) => {
                 if let Some(token) = self.held.take() {
@@ -188,18 +210,29 @@ impl ScreenAwake {
     /// Lets go as the app quits.
     pub fn release_on_exit(&self) {
         if let Ok(mut holder) = self.0.lock() {
-            holder.set(false);
+            holder.clear();
+        }
+    }
+
+    /// A closed window can no longer say it is done.
+    pub fn closed(&self, window: &str) {
+        if let Ok(mut holder) = self.0.lock() {
+            holder.set(window, false);
         }
     }
 }
 
 /// `screen_awake(on)` from a window: the display stays on while `on`; answers whether it is held.
 #[tauri::command]
-pub fn screen_awake(state: tauri::State<'_, ScreenAwake>, on: bool) -> bool {
+pub fn screen_awake(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, ScreenAwake>,
+    on: bool,
+) -> bool {
     state
         .0
         .lock()
-        .map(|mut holder| holder.set(on))
+        .map(|mut holder| holder.set(window.label(), on))
         .unwrap_or(false)
 }
 
@@ -231,13 +264,13 @@ mod tests {
     #[test]
     fn asking_twice_holds_once_and_letting_go_twice_is_nothing() {
         let mut h = Holder::new(Fake::default());
-        assert!(h.set(true));
-        assert!(h.set(true));
+        assert!(h.set("main", true));
+        assert!(h.set("main", true));
         assert_eq!(h.display.taken, 1);
-        assert!(!h.set(false));
-        assert!(!h.set(false));
+        assert!(!h.set("main", false));
+        assert!(!h.set("main", false));
         assert_eq!(h.display.given, 1);
-        assert!(h.set(true));
+        assert!(h.set("main", true));
         assert_eq!(h.display.taken, 2);
     }
 
@@ -247,10 +280,26 @@ mod tests {
             refuse: true,
             ..Fake::default()
         });
-        assert!(!h.set(true));
+        assert!(!h.set("main", true));
         h.display.refuse = false;
-        assert!(h.set(true));
-        assert!(!h.set(false));
+        assert!(h.set("main", true));
+        assert!(!h.set("main", false));
         assert_eq!(h.display.given, 1);
+    }
+
+    #[test]
+    fn one_window_letting_go_leaves_the_others_hold() {
+        let mut h = Holder::new(Fake::default());
+        assert!(h.set("main", true));
+        assert!(h.set("player", true));
+        assert_eq!(h.display.taken, 1);
+        assert!(h.set("main", false), "the film still plays");
+        assert_eq!(h.display.given, 0);
+        assert!(!h.set("player", false));
+        assert_eq!(h.display.given, 1);
+        h.set("main", true);
+        h.set("player", true);
+        h.clear();
+        assert_eq!(h.display.given, 2);
     }
 }

@@ -505,7 +505,7 @@ pub fn click_path(tap_path: Option<&str>, link: Option<&str>) -> String {
 /// token naming an account, and the server never sends it as a tap path;
 /// a plan note opens `/settings/plan`): a click (or a `lexpad://` address
 /// from anywhere on the computer) can only land on an ordinary page.
-pub const CLICK_PAGES: [&str; 25] = [
+pub const CLICK_PAGES: [&str; 26] = [
     "",
     "today",
     "notifications",
@@ -526,6 +526,7 @@ pub const CLICK_PAGES: [&str; 25] = [
     "podcasts",
     "listen",
     "read",
+    "reader",
     "guides",
     "progress",
     "player",
@@ -1962,6 +1963,8 @@ mod tests {
             "/settings/plan",
             "/notifications/n1",
             "/player/continue/x",
+            "/reader",
+            "/notebook/patterns/p1",
         ] {
             assert!(is_in_app_path(good), "{good}");
         }

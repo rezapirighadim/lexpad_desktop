@@ -512,6 +512,13 @@ fn pending_store(smoke: bool) -> Box<dyn auth::PendingStore> {
     Box::new(store::PendingKeyring::new(config::API_ORIGIN))
 }
 
+/// A window that is gone no longer keeps the display on.
+fn let_display_go(window: &tauri::Window) {
+    if let Some(awake) = window.app_handle().try_state::<screen_awake::ScreenAwake>() {
+        awake.closed(window.label());
+    }
+}
+
 /// What the core does with a window's events (besides `window_visible`).
 fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     match (window.label(), event) {
@@ -540,6 +547,7 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         (main_window::LABEL, WindowEvent::Destroyed) => {
             main_window::destroyed();
             window_visible::destroyed(main_window::LABEL);
+            let_display_go(window);
             refresh_dock(window.app_handle(), false);
             after_window_closed(window.app_handle());
         }
@@ -557,6 +565,7 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
         (player_window::LABEL, WindowEvent::Destroyed) => {
             player_window::destroyed();
             window_visible::destroyed(player_window::LABEL);
+            let_display_go(window);
             app_menu::player_closed(window.app_handle());
             player_window::after_close(
                 window.app_handle(),

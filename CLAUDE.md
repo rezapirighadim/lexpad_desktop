@@ -96,7 +96,7 @@ src-tauri/src/text_read.rs       the Reader's words from a photo: Apple's Vision
                                  `text_languages` / `text_read` / `text_find_page` in the iPhone plugin's shapes; the config's
                                  `textReader: "system"` tells the page; Windows has none, so its page hides photos (tested on
                                  tests/fixtures/text, made by make.py: English, German stored sideways, Japanese)
-src-tauri/src/screen_awake.rs    `screen_awake(on)`: the display stays on while a podcast or film plays (macOS IOPM assertion, Windows SetThreadExecutionState on its own thread; tested)
+src-tauri/src/screen_awake.rs    `screen_awake(on)`: the display stays on while a podcast or film plays in any window, each with its own say, a closed one lets go (macOS IOPM assertion, Windows SetThreadExecutionState on its own thread; tested)
 src-tauri/src/window_visible.rs  Windows: `lexpad:window-visible {visible}` to Lexpad's window and the Player on minimise and restore (tested)
 scripts/icon-check.ps1           CI: the exe's icon layers, the shortcuts, and what Explorer draws at each size
 docs/windows-manual-test.md      the Windows checklist, since Windows cannot run here
