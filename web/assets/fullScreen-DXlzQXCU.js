@@ -1,0 +1,1 @@
+var e=[/^\/session/,/^\/practice\//,/^\/sentences\//,/^\/auth/,/^\/welcome/,/^\/setup/,/^\/add-words\//,/^\/start\//,/^\/forms\//,/^\/holiday-gift$/,/^\/guides\//,/^\/notifications\//,/^\/listen\//,/^\/play$/,/^\/reader\/.+/];function t(t){return e.some(e=>e.test(t))}export{t};

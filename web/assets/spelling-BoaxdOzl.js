@@ -1,0 +1,1 @@
+import{o as e}from"./grading-D1rLFW9A.js";function t(t,n){let r=n?.trim()??``;if(!(r===``||[...r].length>200)&&!/[\u0000-\u001f\u007f-\u009f‪-‮⁦-⁩]/u.test(r)&&e(r)!==e(t))return r}function n(e){return e.originalMeaning===void 0?t(e.headword,e.correction):void 0}export{t as n,n as t};

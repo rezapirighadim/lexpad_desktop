@@ -1,0 +1,1 @@
+import{s as e,t}from"./types-CJLA30Op.js";import{yl as n}from"./review-Dor46wY6.js";import{a as r}from"./textAttrs-OX3s2nTv.js";function i(e){if(e===void 0||e===``)return;let r=n(e);return t.find(t=>t===e||t===r)}function a(e,t){return r(i(e),t===void 0?{dir:`auto`}:{side:t,dir:`auto`})}function o(t){let n=i(t);return n===void 0?void 0:e(n)}export{a as n,o as t};

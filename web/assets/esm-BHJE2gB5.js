@@ -1,2 +1,0 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["./web-DcjtrEAN.js","./dist-CE2tSWHT.js","./rolldown-runtime-C0FnF6B9.js"])))=>i.map(i=>d[i]);
-import{C as e}from"./react-D_b3FUh_.js";import{u as t}from"./dist-CE2tSWHT.js";var n=t(`App`,{web:()=>e(()=>import(`./web-DcjtrEAN.js`).then(e=>new e.AppWeb),__vite__mapDeps([0,1,2]),import.meta.url)});export{n as App};

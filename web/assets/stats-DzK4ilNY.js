@@ -1,0 +1,1 @@
+function e(e){let t=[0,0,0,0,0];for(let r of e){let e=r.progress;if(e===void 0||e.retired)continue;let i=n(e.box)-1;t[i]=(t[i]??0)+1}return t}function t(e,t){return e===0?0:Math.round(t/e*100)}function n(e){return e<1?1:e>5?5:Math.trunc(e)}export{e as n,t};

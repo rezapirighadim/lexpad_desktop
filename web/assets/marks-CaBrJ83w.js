@@ -1,1 +1,0 @@
-import{n as e,t}from"./logo-openai-v1-CCML4K0f.js";import{t as n}from"./logo-kindle-v1-CzbrXpIQ.js";import{n as r}from"./lexpadLogoArt-BVslO9l8.js";var i=``+new URL(`logo-anki-v1-D534INzK.png`,import.meta.url).href,a={kindle:n,anki:i,chatgpt:t,claude:e},o=r;export{o as n,a as t};
