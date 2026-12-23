@@ -43,7 +43,8 @@ ditto "$src" "$app"
 plist="$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $id" -c "Set :NSServices:0:NSMenuItem:default $name" "$plist"
 cp src-tauri/mas/Lexpad.entitlements "$ents"
-/usr/libexec/PlistBuddy -c 'Delete :com.apple.application-identifier' -c 'Delete :com.apple.developer.team-identifier' "$ents"
+/usr/libexec/PlistBuddy -c 'Delete :com.apple.application-identifier' -c 'Delete :com.apple.developer.team-identifier' \
+  -c 'Delete :com.apple.developer.applesignin' "$ents"
 identity=$(security find-identity -v -p codesigning | sed -n "s/.*\"\(Apple Development: [^\"]*\)\".*/\1/p" | head -1)
 codesign --force --sign "$identity" --options runtime --entitlements "$ents" "$app" 2>/dev/null
 

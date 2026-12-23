@@ -1,0 +1,1 @@
+import{S as e,T as t,c as n,t as r}from"./react-DzIFq-pH.js";import{Mt as i}from"./index-CHqrubXG.js";var a=r();function o(){let{episodeId:r=``}=e(),[o]=t(),s=o.get(`resume`)===`1`;return r===``?(0,a.jsx)(n,{to:`/podcasts`,replace:!0}):(0,a.jsx)(i,{to:`/listen/${encodeURIComponent(r)}`,replace:!0,state:{from:`continue`,pressedElsewhere:s}})}export{o as EpisodeDoor};

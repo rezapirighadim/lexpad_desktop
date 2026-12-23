@@ -1,1 +1,0 @@
-import{l as e}from"./store-BAxUPP9P.js";import{E as t}from"./mutations-BmbWvrm2.js";function n(n){t(n).then(()=>e())}export{n as t};

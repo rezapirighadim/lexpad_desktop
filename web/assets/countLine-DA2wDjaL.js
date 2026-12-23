@@ -1,0 +1,1 @@
+import{el as e}from"./review-BJRcClkm.js";function t(t){return t===1?1:t.toLocaleString(e())}export{t};

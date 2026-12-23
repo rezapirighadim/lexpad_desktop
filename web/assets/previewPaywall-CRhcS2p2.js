@@ -1,0 +1,1 @@
+var e=`/start/paywall`,t={previewPaywall:!0};function n(e){return e?.previewPaywall===!0}export{t as n,n as r,e as t};

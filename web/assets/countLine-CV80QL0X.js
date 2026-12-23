@@ -1,1 +1,0 @@
-import{Zc as e}from"./review-Dor46wY6.js";function t(t){return t===1?1:t.toLocaleString(e())}export{t};

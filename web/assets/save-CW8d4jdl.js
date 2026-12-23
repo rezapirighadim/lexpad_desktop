@@ -1,0 +1,1 @@
+import{l as e}from"./store-B_o7T7T9.js";import{E as t}from"./mutations-8n9t1lXW.js";function n(n){t(n).then(()=>e())}export{n as t};
