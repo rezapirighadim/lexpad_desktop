@@ -10,6 +10,13 @@
 //! opens the panel from an icon on each monitor, and prints every final
 //! rectangle. It exits 0 when every one is inside its monitor's work area,
 //! and 1 otherwise or when there is no monitor at all.
+//!
+//! `lexpad-desktop --film-window-test [film]` is the check that the film's
+//! window stays on the film: with the film open it opens Lexpad at a page (as
+//! a clicked notification and the film's own Open in Lexpad do) and once more
+//! as a second launch or the Dock icon does, and reads both windows' addresses.
+//! It opens real windows, so it too is for CI's Windows runner, never for the
+//! screen of somebody working.
 
 use std::sync::mpsc;
 use std::thread::sleep;
@@ -18,27 +25,29 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize};
 
 use crate::placement::{self, Area, Screen};
-use crate::store::{Saved, SessionStore};
-use crate::{panel, popup};
+use crate::store::{Saved, SessionStore, StoreError};
+use crate::{main_window, panel, player_window, popup};
 
 /// How long a window is given to settle after a move, a resize or a show:
 /// generous, as CI machines are slow and the result is read back from the
 /// window system.
 const SETTLE: Duration = Duration::from_millis(400);
 
+const FILM_WINDOW: &str = "--film-window-test";
+
 pub fn requested() -> bool {
-    std::env::args().any(|a| a == "--smoke-test")
+    std::env::args().any(|a| a == "--smoke-test" || a == FILM_WINDOW)
 }
 
 /// A session store that holds nothing: the smoke test is always signed out.
 pub struct Nothing;
 
 impl SessionStore for Nothing {
-    fn load(&self) -> Option<Saved> {
-        None
+    fn load(&self) -> Result<Option<Saved>, StoreError> {
+        Ok(None)
     }
-    fn save(&self, _saved: &Saved) -> Result<(), String> {
-        Err("smoke test".into())
+    fn save(&self, _saved: &Saved) -> Result<(), StoreError> {
+        Err(StoreError::Refused("smoke test".into()))
     }
     fn clear(&self) {}
 }
@@ -46,7 +55,11 @@ impl SessionStore for Nothing {
 /// Runs the checks off the main thread, then exits with their verdict.
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
-        let code = run(&app);
+        let code = if std::env::args().any(|a| a == FILM_WINDOW) {
+            film_window(&app)
+        } else {
+            run(&app)
+        };
         println!("SMOKE exit {code}");
         app.exit(code);
     });
@@ -211,6 +224,58 @@ fn run(app: &AppHandle) -> i32 {
             sleep(SETTLE);
         }
     }
+    println!("SMOKE failures {failures}");
+    i32::from(failures > 0)
+}
+
+/// How long a page is given to load, and to follow what it was asked.
+const PAGE: Duration = Duration::from_secs(10);
+
+/// The route a window's page is on (the web app keeps it after the `#`).
+fn page_of(app: &AppHandle, label: &'static str) -> String {
+    on_main(app, move |a| {
+        a.get_webview_window(label)
+            .and_then(|w| w.url().ok())
+            .map(|u| u.fragment().unwrap_or_default().to_owned())
+    })
+    .flatten()
+    .unwrap_or_else(|| "no window".into())
+}
+
+fn film_window(app: &AppHandle) -> i32 {
+    sleep(Duration::from_secs(3));
+    let film = std::env::args()
+        .skip_while(|a| a != FILM_WINDOW)
+        .nth(1)
+        .map(std::path::PathBuf::from);
+    on_main(app, |a| main_window::open(a, None));
+    sleep(PAGE);
+    on_main(app, move |a| match film {
+        Some(f) => {
+            crate::open_files(a, &[f]);
+        }
+        None => player_window::open(a, player_window::Opened::App, None),
+    });
+    sleep(PAGE);
+    let mut failures = 0;
+    let mut stays = |after: &str| {
+        let (film, lexpad) = (
+            page_of(app, player_window::LABEL),
+            page_of(app, main_window::LABEL),
+        );
+        let ok = film == "/player" || film.starts_with("/player?");
+        failures += u32::from(!ok);
+        let word = if ok { "ok  " } else { "FAIL" };
+        // Lexpad's own page is only told: signed out it may stay on its first screen.
+        println!("SMOKE {word} {after}: film window on {film}, Lexpad on {lexpad}");
+    };
+    stays("film open");
+    on_main(app, |a| main_window::open(a, Some("/settings".into())));
+    sleep(PAGE);
+    stays("Lexpad opened at a page");
+    crate::open_again(app);
+    sleep(PAGE);
+    stays("Lexpad opened again");
     println!("SMOKE failures {failures}");
     i32::from(failures > 0)
 }
