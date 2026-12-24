@@ -1,0 +1,1 @@
+import{t as e}from"./react-B1CLoE3Z.js";var t=e();function n(e,n){return e.split(/(\{[a-zA-Z]+\})/u).map((e,r)=>{let i=/^\{([a-zA-Z]+)\}$/u.exec(e)?.[1],a=i===void 0?void 0:n[i];return a===void 0?e:(0,t.jsx)(`span`,{children:a},r)})}export{n as t};

@@ -1,0 +1,1 @@
+import{t as e}from"./react-B1CLoE3Z.js";import{i as t}from"./i18n-6Pv1sAxM.js";var n={beta:`Uimq-r`},r=e();function i(){return(0,r.jsx)(`span`,{className:n.beta,"data-beta":``,children:t(`schedule.beta`)})}export{i as t};

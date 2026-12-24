@@ -1,0 +1,1 @@
+function e(e){return new Worker(``+new URL(`pdf.worker-5Y3Voqw9.js`,import.meta.url).href,{type:`module`,name:e?.name})}export{e as default};

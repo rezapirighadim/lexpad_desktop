@@ -1,1 +1,0 @@
-import{Ls as e}from"./review-BJRcClkm.js";function t(){return e(e=>e.patterns)}function n(){return e(e=>e.patterns!==void 0)}export{n,t};

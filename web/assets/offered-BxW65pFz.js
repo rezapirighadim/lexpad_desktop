@@ -1,1 +1,0 @@
-import{t as e}from"./detect-DM7UOM-u.js";function t(){return!e()}export{t};

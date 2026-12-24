@@ -1,0 +1,1 @@
+import{i as e}from"./i18n-6Pv1sAxM.js";import{n as t,r as n}from"./friendDays-B2ry9zNH.js";function r(r,i=t()){let a=n({week:`invite.shareText`,days:`invite.shareTextDays`,plain:`invite.shareTextPlain`},i);return r===void 0||r===``?a:`${a}\n${e(`invite.shareCode`,{code:r.toUpperCase()})}`}export{r as t};

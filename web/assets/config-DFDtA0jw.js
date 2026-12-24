@@ -1,0 +1,1 @@
+import{Rs as e}from"./review-DfkgCZYa.js";function t(){return e(e=>e.patterns)}function n(){return e(e=>e.patterns!==void 0)}export{n,t};

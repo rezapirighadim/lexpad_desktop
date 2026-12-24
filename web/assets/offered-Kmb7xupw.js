@@ -1,0 +1,1 @@
+import{t as e}from"./detect-CPBYyakc.js";function t(){return!e()}export{t};
