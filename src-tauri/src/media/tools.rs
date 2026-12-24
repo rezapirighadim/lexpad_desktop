@@ -213,7 +213,7 @@ pub async fn output(program: &Path, args: &[&str], timeout: Duration) -> Result<
 pub fn progress_seconds(line: &str) -> Option<f64> {
     let v = line.trim().strip_prefix("out_time_us=")?;
     let us: i64 = v.parse().ok()?;
-    (us >= 0).then(|| us as f64 / 1_000_000.0)
+    (us >= 0).then_some(us as f64 / 1_000_000.0)
 }
 
 /// Runs FFmpeg with `-progress pipe:1` among `args` to its end, calling

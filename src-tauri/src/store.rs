@@ -229,12 +229,12 @@ impl SessionStore for Memory {
     }
 }
 
-#[cfg(test)]
+// The keychain's own answers exist on the Mac only.
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(target_os = "macos")]
     fn a_no_to_the_keychain_question_is_final_and_a_locked_keychain_is_not() {
         let e = |code| {
             StoreError::from(keyring::Error::PlatformFailure(Box::new(
