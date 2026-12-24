@@ -14,7 +14,7 @@
  * Seek latency is measured here: from the seek to the first frame shown
  * after it (`requestVideoFrameCallback` where the webview has it).
  *
- * The front copies this file as `features/player/engine/stream.ts`: a
+ * The front copies this file as `features/player/stream.ts`: a
  * change here is copied there (NOTES-player-ui.md).
  */
 import { media, type Playback, type Run } from './api.js';
@@ -288,7 +288,12 @@ export class StreamPlayer {
       const bytes = await res.arrayBuffer();
       next = Number(res.headers.get('X-Lexmedia-Next') ?? next + bytes.byteLength);
       if (bytes.byteLength > 0) {
-        await this.append(bytes, token);
+        try {
+          await this.append(bytes, token);
+        } catch (e) {
+          this.refused(e, token);
+          return;
+        }
         // The run's first frames may sit just after the playhead.
         if (this.video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA) this.jumpGap();
       }
@@ -345,6 +350,13 @@ export class StreamPlayer {
         }
       }
     }
+  }
+
+  /** The picture takes no more bytes. A failed element says so itself, through its own `error` event. */
+  private refused(e: unknown, token: number): void {
+    if (token !== this.runToken || this.video.error !== null) return;
+    if (this.reachedTheEnd()) this.endStream();
+    else this.events.onError?.(String(e));
   }
 
   private idle(sb: SourceBuffer): Promise<void> {

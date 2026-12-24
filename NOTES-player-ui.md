@@ -57,7 +57,7 @@ etaSeconds?: number }` while a transcode runs, so the processing screen can say 
   `Track.cues[].spans`, `align`, `position`; `Track.language.best`, `encoding`,
   `persianLettersFixed`; `Episodes.next/previous`.
 - `StreamPlayer` in `src/lib/media/stream.ts` is copied into the front as
-  `features/player/engine/stream.ts`; a change there should be copied (both files say so).
+  `features/player/stream.ts`; a change there should be copied (both files say so).
   **Engine note:** copy it again from 6c7310b or later. Since the first commit it (a) jumps the
   small gap at a run's start (WebKit never started playing a streamed file before the first
   seek), (b) keeps the session on an audio switch (it closed it), (c) ignores late errors of a
@@ -85,6 +85,7 @@ etaSeconds?: number }` while a transcode runs, so the processing screen can say 
 - Asked: nothing new. Picture subtitles (item 4) stay listed as "picture" chips the UI cannot
   load until the engine returns image cues; the UI already draws them.
 - The front copied `stream.ts` again at 3bd5b6f (front 1eaf345).
+- Copied back from the front at 67bacf0f9 (24 Dec 2026): a refused append is reported.
 - The release benchmark's abort ("panic in a function that cannot unwind", first real film) is
   fixed in `lib.rs`, not in the engine: the `lexmedia` handler answered from a tokio worker, and
   WebKit cancelled the task on the main thread between wry's liveness check and
