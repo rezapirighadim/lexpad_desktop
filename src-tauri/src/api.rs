@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
-use crate::store::{Saved, SessionStore, User};
+use crate::store::{Saved, SessionStore, StoreError, User};
 
 /// What can go wrong, in words the popup can say something about. The same
 /// vocabulary as the extension's `Failure`.
@@ -53,6 +53,28 @@ impl Failure {
 /// A refresh this close to expiry happens before the request rather than
 /// after a 401, so a lookup never starts with a token about to lapse.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(30);
+/// The waits before a session the credential store would not take is written
+/// again; the last one repeats until it is taken, replaced or signed out.
+/// Timings of this app about its own computer.
+const WRITE_RETRY: [Duration; 4] = if cfg!(test) {
+    [Duration::from_millis(20); 4]
+} else {
+    [
+        Duration::from_secs(1),
+        Duration::from_secs(5),
+        Duration::from_secs(30),
+        Duration::from_secs(120),
+    ]
+};
+/// The waits before a saved session that could not be read is read again,
+/// short because the first window waits for it.
+const READ_RETRY: [Duration; 2] = if cfg!(test) {
+    [Duration::from_millis(5); 2]
+} else {
+    [Duration::from_millis(250), Duration::from_secs(1)]
+};
+/// After those, how long callers hear "error" before the store is asked again.
+const READ_REST: Duration = Duration::from_secs(5);
 /// The longest a response to the main window may go quiet before it is
 /// treated as cut off: longer than the API's own keep-alive on a stream.
 const FORWARD_SILENCE: Duration = Duration::from_secs(90);
@@ -142,10 +164,118 @@ pub struct Device {
     pub app_version: String,
 }
 
+#[derive(Default)]
 struct Inner {
     /// None until the store has been read once.
     saved: Option<Option<Saved>>,
     access: Option<(String, Instant)>,
+    /// `saved` is newer than what the credential store holds. The server has
+    /// already replaced the token there, and answers the old one by ending
+    /// the session, so the write is tried again until it lands.
+    unsaved: bool,
+    /// A task is trying those writes.
+    writing: bool,
+    /// Until when an unreadable store is not asked again.
+    unread_until: Option<Instant>,
+    /// Lexpad is quitting: no new refresh.
+    closing: bool,
+}
+
+impl Inner {
+    /// Writes the session if the store does not hold it yet. True when there
+    /// is nothing left to write.
+    fn write(&mut self, store: &dyn SessionStore) -> bool {
+        if !self.unsaved {
+            return true;
+        }
+        if let Some(Some(saved)) = &self.saved {
+            match store.save(saved) {
+                Ok(()) => {}
+                Err(e @ StoreError::Unavailable(_)) => {
+                    if !self.writing {
+                        log::warn!("could not save the session, trying again: {e}");
+                    }
+                    return false;
+                }
+                // Kept for this run; the next start asks to connect again.
+                Err(e) => log::warn!("could not save the session: {e}"),
+            }
+        }
+        self.unsaved = false;
+        true
+    }
+}
+
+/// The session as every call shares it: in memory, and in the credential store.
+#[derive(Clone)]
+struct Session {
+    inner: Arc<Mutex<Inner>>,
+    store: Arc<dyn SessionStore>,
+}
+
+impl Session {
+    /// Takes a new session, or a refreshed one, and stores it, however long
+    /// the store takes to accept it.
+    fn keep(&self, inner: &mut Inner, saved: Saved, access: (String, Instant)) {
+        inner.saved = Some(Some(saved));
+        inner.access = Some(access);
+        inner.unsaved = true;
+        if inner.write(self.store.as_ref()) || inner.writing {
+            return;
+        }
+        inner.writing = true;
+        let session = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let last = WRITE_RETRY[WRITE_RETRY.len() - 1];
+            for wait in WRITE_RETRY.into_iter().chain(std::iter::repeat(last)) {
+                tokio::time::sleep(wait).await;
+                let mut inner = session.inner.lock().await;
+                if inner.write(session.store.as_ref()) {
+                    inner.writing = false;
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Forgets the session here: a write still waiting is dropped with it.
+    fn forget(&self, inner: &mut Inner) {
+        self.store.clear();
+        inner.saved = Some(None);
+        inner.access = None;
+        inner.unsaved = false;
+    }
+
+    /// The saved session, read once. A store that cannot be read now is not
+    /// "signed out": it is an error, and the next call reads again.
+    async fn saved(&self, inner: &mut Inner) -> Result<Option<Saved>, Failure> {
+        if let Some(saved) = &inner.saved {
+            return Ok(saved.clone());
+        }
+        if inner.unread_until.is_some_and(|t| Instant::now() < t) {
+            return Err(Failure::Error);
+        }
+        let mut waits = READ_RETRY.into_iter();
+        let saved = loop {
+            match self.store.load() {
+                Ok(saved) => break saved,
+                Err(e @ StoreError::Refused(_)) => {
+                    log::warn!("could not read the saved session: {e}");
+                    break None;
+                }
+                Err(e) => match waits.next() {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => {
+                        log::warn!("could not read the saved session: {e}");
+                        inner.unread_until = Some(Instant::now() + READ_REST);
+                        return Err(Failure::Error);
+                    }
+                },
+            }
+        };
+        inner.saved = Some(saved.clone());
+        Ok(saved)
+    }
 }
 
 /// The longest a /config read for the activity answer may take; it runs
@@ -238,8 +368,7 @@ pub struct Api {
     /// the core reaches only the API's own address.
     audio_http: reqwest::Client,
     base: String,
-    store: Arc<dyn SessionStore>,
-    inner: Mutex<Inner>,
+    session: Session,
     /// The server's last answer on the activity headers (see `Gate`).
     activity: Arc<Gate>,
 }
@@ -270,11 +399,10 @@ impl Api {
             stream_http,
             audio_http,
             base: format!("{}/api/v1", api_origin.trim_end_matches('/')),
-            store,
-            inner: Mutex::new(Inner {
-                saved: None,
-                access: None,
-            }),
+            session: Session {
+                inner: Arc::default(),
+                store,
+            },
             activity: Arc::new(Gate {
                 http: reqwest::Client::builder()
                     .timeout(ACTIVITY_TIMEOUT)
@@ -290,17 +418,11 @@ impl Api {
         }
     }
 
-    fn saved<'a>(&self, inner: &'a mut Inner) -> Option<&'a Saved> {
-        if inner.saved.is_none() {
-            inner.saved = Some(self.store.load());
-        }
-        inner.saved.as_ref().and_then(|s| s.as_ref())
-    }
-
     /// Who is signed in, from the saved session; no network.
     pub async fn user(&self) -> Option<User> {
-        let mut inner = self.inner.lock().await;
-        self.saved(&mut inner).map(|s| s.user.clone())
+        let mut inner = self.session.inner.lock().await;
+        let saved = self.session.saved(&mut inner).await.ok()?;
+        saved.map(|s| s.user)
     }
 
     /// Trades the one-time code from the browser, with the PKCE verifier, for
@@ -376,22 +498,19 @@ impl Api {
             refresh_token: refresh,
             user: user.into(),
         };
-        if let Err(e) = self.store.save(&saved) {
-            // Kept for this run; the next start will ask to connect again.
-            log::warn!("could not save the session: {e}");
-        }
-        let mut inner = self.inner.lock().await;
-        inner.access = Some((
+        let user = saved.user.clone();
+        let access = (
             session.access_token,
             Instant::now() + Duration::from_secs(session.expires_in),
-        ));
-        inner.saved = Some(Some(saved.clone()));
+        );
+        let mut inner = self.session.inner.lock().await;
+        self.session.keep(&mut inner, saved, access);
         drop(inner);
         // A new sign-in: ask the server again, in the background; the last
         // answer stands until then.
         self.activity.mark_stale();
         self.kick_activity();
-        Ok(saved.user)
+        Ok(user)
     }
 
     /// Signs out: revokes the session on the server, then forgets it here, in
@@ -409,18 +528,27 @@ impl Api {
     }
 
     async fn forget(&self) {
-        self.store.clear();
-        let mut inner = self.inner.lock().await;
-        inner.saved = Some(None);
-        inner.access = None;
+        // Behind a refresh in flight, so its answer cannot bring back what
+        // this forgets.
+        let mut inner = self.session.inner.lock().await;
+        self.session.forget(&mut inner);
+    }
+
+    /// Lexpad is quitting: waits for a refresh in flight, whose answer holds
+    /// the only token the server still takes, and stores what is not stored
+    /// yet. The caller bounds the wait.
+    pub async fn close(&self) {
+        let mut inner = self.session.inner.lock().await;
+        inner.closing = true;
+        inner.write(self.session.store.as_ref());
     }
 
     /// A usable access token, refreshed first when it is missing or about to
     /// lapse. The lock makes it one refresh at a time: whoever waits behind a
     /// refresh finds the new token and uses it.
     async fn token(&self) -> Result<String, Failure> {
-        let mut inner = self.inner.lock().await;
-        if self.saved(&mut inner).is_none() {
+        let mut inner = self.session.inner.clone().lock_owned().await;
+        if self.session.saved(&mut inner).await?.is_none() {
             return Err(Failure::SignedOut);
         }
         if let Some((token, expires)) = &inner.access {
@@ -428,27 +556,43 @@ impl Api {
                 return Ok(token.clone());
             }
         }
-        self.refresh_locked(&mut inner).await
+        self.refresh_locked(inner).await
     }
 
     /// Refreshes after a 401 on `used`, unless somebody else already has.
     async fn token_after_401(&self, used: &str) -> Result<String, Failure> {
-        let mut inner = self.inner.lock().await;
+        let inner = self.session.inner.clone().lock_owned().await;
         if let Some((token, _)) = &inner.access {
             if token != used {
                 return Ok(token.clone());
             }
         }
-        self.refresh_locked(&mut inner).await
+        self.refresh_locked(inner).await
     }
 
-    async fn refresh_locked(&self, inner: &mut Inner) -> Result<String, Failure> {
-        let Some(saved) = self.saved(inner).cloned() else {
+    /// The refresh, in a task of its own: the server replaces the token as it
+    /// answers, so a caller that stops waiting must not take the answer with
+    /// it.
+    async fn refresh_locked(&self, inner: OwnedMutexGuard<Inner>) -> Result<String, Failure> {
+        let session = self.session.clone();
+        let call = self.http.post(format!("{}/auth/refresh", self.base));
+        tauri::async_runtime::spawn(Self::refresh(session, call, inner))
+            .await
+            .unwrap_or(Err(Failure::Error))
+    }
+
+    async fn refresh(
+        session: Session,
+        call: reqwest::RequestBuilder,
+        mut inner: OwnedMutexGuard<Inner>,
+    ) -> Result<String, Failure> {
+        let Some(saved) = session.saved(&mut inner).await? else {
             return Err(Failure::SignedOut);
         };
-        let res = self
-            .http
-            .post(format!("{}/auth/refresh", self.base))
+        if inner.closing {
+            return Err(Failure::Offline);
+        }
+        let res = call
             .json(&json!({ "refreshToken": saved.refresh_token }))
             .send()
             .await
@@ -457,9 +601,7 @@ impl Api {
         let status = res.status().as_u16();
         if status == 401 || status == 403 {
             // A refused refresh ends the session for good.
-            self.store.clear();
-            inner.saved = Some(None);
-            inner.access = None;
+            session.forget(&mut inner);
             return Err(Failure::SignedOut);
         }
         if !res.status().is_success() {
@@ -470,14 +612,11 @@ impl Api {
             refresh_token: next.refresh_token.unwrap_or(saved.refresh_token),
             user: next.user.map(User::from).unwrap_or(saved.user),
         };
-        if let Err(e) = self.store.save(&renewed) {
-            log::warn!("could not save the refreshed session: {e}");
-        }
-        inner.saved = Some(Some(renewed));
-        inner.access = Some((
+        let access = (
             next.access_token.clone(),
             Instant::now() + Duration::from_secs(next.expires_in),
-        ));
+        );
+        session.keep(&mut inner, renewed, access);
         Ok(next.access_token)
     }
 
@@ -992,7 +1131,7 @@ mod tests {
             assert_eq!(c.await.unwrap().unwrap().len(), 1);
         }
         assert_eq!(refreshes.load(Ordering::SeqCst), 1);
-        assert_eq!(store.load().unwrap().refresh_token, "rt-2");
+        assert_eq!(store.load().unwrap().unwrap().refresh_token, "rt-2");
     }
 
     #[test]
@@ -1049,8 +1188,114 @@ mod tests {
         let store = signed_in();
         let api = Api::new(&base, store.clone());
         assert_eq!(api.notebooks().await.unwrap_err(), Failure::SignedOut);
-        assert!(store.load().is_none());
+        assert!(store.load().unwrap().is_none());
         assert!(api.user().await.is_none());
+    }
+
+    /// A server that gives `rt-2` for `rt-1` once and, as the real one, ends
+    /// the session when a spent token comes back.
+    async fn rotating(slow_ms: u64) -> (String, Arc<AtomicUsize>) {
+        let spent = Arc::new(AtomicUsize::new(0));
+        let s = spent.clone();
+        let base = serve_slow(move |line, _, body| {
+            if line.starts_with("POST /api/v1/auth/refresh") {
+                if !body.contains("rt-1") || s.fetch_add(1, Ordering::SeqCst) > 0 {
+                    return (401, "{}".into(), 0);
+                }
+                return (200, SESSION.into(), slow_ms);
+            }
+            (200, "[]".into(), 0)
+        })
+        .await;
+        (base, spent)
+    }
+
+    async fn stored(store: &Memory, token: &str) -> bool {
+        for _ in 0..100 {
+            let held = store.held.lock().unwrap().clone();
+            if held.is_some_and(|s| s.refresh_token == token) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn a_new_token_the_store_would_not_take_is_written_when_it_does() {
+        let (base, _) = rotating(0).await;
+        let store = signed_in();
+        let api = Api::new(&base, store.clone());
+        assert!(api.user().await.is_some());
+        // Locked for the refresh's own write and the next two tries.
+        store.away.store(3, Ordering::SeqCst);
+        assert!(api.notebooks().await.unwrap().is_empty());
+        assert_eq!(
+            store.held.lock().unwrap().clone().unwrap().refresh_token,
+            "rt-1"
+        );
+        assert!(stored(&store, "rt-2").await);
+        assert!(!api.session.inner.lock().await.unsaved);
+    }
+
+    #[tokio::test]
+    async fn a_waiting_write_never_brings_a_signed_out_session_back() {
+        let (base, _) = rotating(0).await;
+        let store = signed_in();
+        let api = Api::new(&base, store.clone());
+        assert!(api.user().await.is_some());
+        store.away.store(2, Ordering::SeqCst);
+        assert!(api.notebooks().await.unwrap().is_empty());
+        api.sign_out().await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(store.held.lock().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_stops_waiting_does_not_lose_the_new_token() {
+        let (base, spent) = rotating(100).await;
+        let store = signed_in();
+        let api = Api::new(&base, store.clone());
+        let gone = tokio::time::timeout(Duration::from_millis(30), api.notebooks()).await;
+        assert!(gone.is_err());
+        assert!(stored(&store, "rt-2").await);
+        assert!(api.notebooks().await.unwrap().is_empty());
+        assert_eq!(spent.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn quitting_waits_for_the_refresh_in_flight_and_starts_no_other() {
+        let (base, spent) = rotating(100).await;
+        let store = signed_in();
+        let api = Arc::new(Api::new(&base, store.clone()));
+        let a = api.clone();
+        let call = tokio::spawn(async move { a.notebooks().await });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        api.close().await;
+        assert_eq!(store.load().unwrap().unwrap().refresh_token, "rt-2");
+        assert!(call.await.unwrap().is_ok());
+        api.session.inner.lock().await.access = None;
+        assert_eq!(api.notebooks().await.unwrap_err(), Failure::Offline);
+        assert_eq!(spent.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_store_that_cannot_be_read_yet_is_not_a_sign_out() {
+        let (base, _) = rotating(0).await;
+        // One failed read is read again at once.
+        let store = signed_in();
+        store.away.store(1, Ordering::SeqCst);
+        let api = Api::new(&base, store.clone());
+        assert_eq!(api.user().await.unwrap().id, "u");
+
+        // Longer away: an error for the window, and the session is still there after.
+        let store = signed_in();
+        store.away.store(3, Ordering::SeqCst);
+        let api = Api::new(&base, store.clone());
+        assert_eq!(api.notebooks().await.unwrap_err(), Failure::Error);
+        api.session.inner.lock().await.unread_until = None;
+        assert!(api.notebooks().await.unwrap().is_empty());
+        assert_eq!(store.load().unwrap().unwrap().refresh_token, "rt-2");
     }
 
     #[tokio::test]
@@ -1071,7 +1316,7 @@ mod tests {
         .await;
         let api = Api::new(&base, signed_in());
         // An access token the server no longer takes.
-        api.inner.lock().await.access =
+        api.session.inner.lock().await.access =
             Some(("stale".into(), Instant::now() + Duration::from_secs(600)));
         assert!(api.notebooks().await.unwrap().is_empty());
         assert_eq!(seen.load(Ordering::SeqCst), 2);
@@ -1194,7 +1439,7 @@ mod tests {
         let api = Api::new(&base, store.clone());
         let res = api.forward(&checked(&base, "/words")).await.unwrap();
         assert_eq!(res.status().as_u16(), 401);
-        assert!(store.load().is_none());
+        assert!(store.load().unwrap().is_none());
     }
 
     #[tokio::test]
@@ -1220,7 +1465,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(user.email, "e@example.com");
-        assert_eq!(store.load().unwrap().refresh_token, "rt-2");
+        assert_eq!(store.load().unwrap().unwrap().refresh_token, "rt-2");
     }
 
     #[tokio::test]
@@ -1254,7 +1499,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(user.email, "e@example.com");
-        assert_eq!(store.load().unwrap().refresh_token, "rt-2");
+        assert_eq!(store.load().unwrap().unwrap().refresh_token, "rt-2");
 
         // A refusal (a bad token, an account in its deletion grace) keeps nothing.
         let base = serve(|_, _, _| (409, r#"{"code":"account_pending_deletion"}"#.into())).await;
@@ -1266,7 +1511,7 @@ mod tests {
                 .err(),
             Some(Failure::Error)
         );
-        assert!(store.load().is_none());
+        assert!(store.load().unwrap().is_none());
     }
 
     #[tokio::test]

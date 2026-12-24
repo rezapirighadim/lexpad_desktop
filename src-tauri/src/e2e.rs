@@ -195,7 +195,10 @@ async fn local_stack_end_to_end() {
         .exchange_code(&code, &pkce.verifier, &redirect, &device)
         .await
         .expect("code exchanged");
-    let saved = store.load().expect("the session is in the Keychain");
+    let saved = store
+        .load()
+        .unwrap()
+        .expect("the session is in the Keychain");
     assert_eq!(saved.user.email, user.email);
     write(&format!("{dir}/signed-in.txt"), &user.email);
 
@@ -283,7 +286,10 @@ async fn local_stack_end_to_end() {
 
     // 5. Sign-out revokes the session and empties the Keychain entry.
     api.sign_out().await;
-    assert!(store.load().is_none(), "the Keychain entry is gone");
+    assert!(
+        store.load().unwrap().is_none(),
+        "the Keychain entry is gone"
+    );
     let refresh = reqwest::Client::new()
         .post(format!("{api_origin}/api/v1/auth/refresh"))
         .json(&json!({ "refreshToken": saved.refresh_token }))

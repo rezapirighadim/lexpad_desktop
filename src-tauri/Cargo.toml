@@ -79,6 +79,8 @@ regex = "1"
 # plugin passes it on. macOS only; Windows keeps the loopback.
 tauri-plugin-deep-link = "2"
 core-foundation = "0.10"
+# What the Keychain answered, by its code (store.rs): keyring's own dependency.
+security-framework = "3"
 core-graphics = "0.24"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSArray", "NSData", "NSObject", "NSBundle", "NSError", "NSDictionary", "NSURL", "NSEnumerator", "NSRange", "block2"] }

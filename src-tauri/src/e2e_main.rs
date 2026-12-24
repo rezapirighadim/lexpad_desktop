@@ -277,7 +277,7 @@ async fn local_main_window() {
     );
     // The page signed out through the core, which revoked and forgot the session.
     assert!(
-        store.load().is_none(),
+        store.load().unwrap().is_none(),
         "signing out in the window empties the Keychain entry"
     );
 }

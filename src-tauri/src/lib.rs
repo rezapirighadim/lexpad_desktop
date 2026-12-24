@@ -441,6 +441,9 @@ fn decide_first_window(app: &AppHandle) {
 /// `RunEvent::Opened` that early); `setup` plays them.
 static EARLY_FILES: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
 
+/// The longest quitting waits for the session to be stored (`Api::close`).
+const EXIT_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Lexpad is quitting: no hint, no window, from here on.
 static EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -1031,6 +1034,15 @@ pub fn run() {
                     {
                         api.prevent_exit();
                     }
+                }
+            }
+            // The process ends right after this: a token the server has just
+            // replaced is stored first, or the next start is signed out.
+            tauri::RunEvent::Exit => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = tauri::async_runtime::block_on(async {
+                        tokio::time::timeout(EXIT_WAIT, state.api.close()).await
+                    });
                 }
             }
             // The first window, by the launch table, after the grace for a

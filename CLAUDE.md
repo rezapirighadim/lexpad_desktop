@@ -737,7 +737,13 @@ the_content_policy_shows_media_from_our_hosts_and_fetches_only_our_own_files` ho
 - **Tokens live in the operating system's credential store**, one entry per API origin (so a
   development build never touches the production session): the refresh token and who it
   belongs to. The access token is memory only. Refresh is single-flight (the session mutex in
-  `api.rs`); a refused refresh forgets the session.
+  `api.rs`); a refused refresh forgets the session. The server replaces the refresh token as it
+  answers and ends the session when the old one comes back, so the new one must not be lost: the
+  refresh runs in its own task (a caller that stops waiting does not cancel it), a write the store
+  will not take (`StoreError::Unavailable`, a locked Keychain) is held in memory and tried again
+  until it lands or the session is signed out, quitting waits for both (`Api::close`, at most
+  `EXIT_WAIT`), and a store that cannot be read yet is an error, never "signed out". A no to the
+  Keychain's question (`Refused`) is final: it is not asked again.
 - **Where a word came from, for the activity reports** (reports/specs/2026-10-26-activity-tracking.md
   in the workspace): the core's own lookup and add send `X-Lexpad-Surface` from the capture that
   opened the popup (`commands::surface_of`: the shortcut, the selection or a word typed after it,
@@ -817,7 +823,10 @@ the_content_policy_shows_media_from_our_hosts_and_fetches_only_our_own_files` ho
 - The placement smoke test is `pnpm tauri build --no-bundle --features smoke-test`, then
   `lexpad-desktop --smoke-test`; it prints every rectangle and exits 1 if one leaves its work area.
   It does not touch the credential store, the shortcut or the login items, and runs beside an
-  installed copy.
+  installed copy. The same build run with `--film-window-test [film]` checks that the film's window
+  stays on the film when Lexpad's window is opened at a page or again (CI runs it on Windows). The
+  core names the window (`emit_to`); the page must listen with its own window as the target, because
+  Tauri's plain `listen` also hears what is sent to another window.
 - **macOS release**: `scripts/release-mac.sh` on this Mac (universal `.dmg`, production, signed
   with the Developer ID and checked with `codesign`, notarized with `notarytool` and the App
   Store Connect API key from `~/.appstoreconnect/lexpad.env`, stapled, smoke-tested, SHA-256
